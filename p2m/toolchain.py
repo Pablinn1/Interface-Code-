@@ -1,0 +1,139 @@
+"""Compilacao (arm-none-eabi-gcc) e gravacao (OpenOCD), sem make e sem CubeIDE."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .generator import ConfigError
+
+HOME = Path.home()
+DEFAULT_TSP_BIN = HOME / "Documents/Plexim/PLECS 5.0 (64 bit)/PLECS_TSP/tsp_stm32/bin"
+DEFAULT_CUBE = HOME / "STM32Cube/Repository"
+
+
+def find_tools(settings: dict) -> dict:
+    tsp = Path(settings.get("tsp_bin") or os.environ.get("P2M_TSP_BIN") or DEFAULT_TSP_BIN)
+    gcc_dir = Path(settings.get("gcc_bin") or tsp / "gcc-arm-none-eabi/bin")
+    gcc = gcc_dir / "arm-none-eabi-gcc.exe"
+    if not gcc.exists():
+        w = shutil.which("arm-none-eabi-gcc")
+        if not w:
+            raise ConfigError("Nao achei o compilador arm-none-eabi-gcc. Informe a pasta em "
+                              "\"ferramentas\": {\"gcc_bin\": \"...\"}.")
+        gcc = Path(w); gcc_dir = gcc.parent
+    ocd_root = Path(settings.get("openocd_dir") or tsp / "openocd")
+    return dict(gcc=gcc, objcopy=gcc_dir / gcc.name.replace("gcc", "objcopy"),
+                size=gcc_dir / gcc.name.replace("gcc", "size"),
+                openocd=ocd_root / "bin/openocd.exe",
+                openocd_scripts=ocd_root / "share/openocd/scripts")
+
+
+def find_cube_f4(settings: dict) -> Path:
+    if settings.get("cube_f4"):
+        return Path(settings["cube_f4"])
+    cands = sorted(p for p in DEFAULT_CUBE.glob("STM32Cube_FW_F4_V*")
+                   if p.is_dir() and (p / "Drivers/CMSIS").is_dir())
+    if not cands:
+        raise ConfigError("Nao achei o pacote STM32Cube_FW_F4 (drivers CMSIS da ST). Instale pelo "
+                          "STM32CubeMX/IDE ou informe \"ferramentas\": {\"cube_f4\": \"...\"}.")
+    return cands[-1]
+
+
+def _run(cmd, cwd=None):
+    r = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def _friendly_compile_error(log: str) -> str:
+    """Traduz erros do gcc que apontam para o codigo do C-Script (#line)."""
+    msgs, lines = [], log.splitlines()
+    loc_re = re.compile(r'C-Script \[(\w+)\]:(\d+)')
+    for k, ln in enumerate(lines):
+        m = re.search(r'(?:fatal )?error: (.*)', ln)
+        if not m:
+            continue
+        loc = loc_re.search(ln)
+        # erro dentro de uma macro: o local no C-Script vem nas notas seguintes
+        j = k + 1
+        while not loc and j < len(lines) and j < k + 8 and "error:" not in lines[j]:
+            loc = loc_re.search(lines[j]) if "note:" in lines[j] else None
+            j += 1
+        if loc:
+            msgs.append(f"  - secao {loc.group(1)}, linha {loc.group(2)}: {m.group(1)}")
+    if msgs:
+        return "Erro no codigo do C-Script:\n" + "\n".join(msgs)
+    return ""
+
+
+def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dict:
+    tools = find_tools(settings)
+    cube = find_cube_f4(settings)
+    dev = cube / "Drivers/CMSIS/Device/ST/STM32F4xx"
+    startup = dev / "Source/Templates/gcc" / board["startup"]
+    system_c = dev / "Source/Templates/system_stm32f4xx.c"
+    tpl = Path(__file__).resolve().parent.parent / "families" / board["family"] / "linker.ld.tpl"
+    ld = out / "linker.ld"
+    ld.write_text(tpl.read_text(encoding="utf-8")
+                  .replace("@FLASH_KB@", str(board["flash_kb"]))
+                  .replace("@RAM_KB@", str(board["ram_kb"])), encoding="utf-8")
+
+    objdir = out / "obj"
+    objdir.mkdir(exist_ok=True)
+    arch = ["-mcpu=cortex-m4", "-mthumb", f"-mfpu={board['fpu']}", "-mfloat-abi=hard"]
+    cflags = arch + ["-O2", "-g", "-std=gnu11", "-Wall", "-ffunction-sections",
+                     "-fdata-sections", f"-D{board['cmsis_device']}",
+                     f"-I{out}", f"-I{dev / 'Include'}", f"-I{cube / 'Drivers/CMSIS/Include'}"]
+    sources = sorted(out.glob("*.c")) + [system_c, startup]
+    objs, log_all = [], ""
+    for src in sources:
+        obj = objdir / (Path(src).stem + ".o")
+        extra = ["-fsingle-precision-constant", "-Wdouble-promotion"] \
+            if Path(src).name == "cscript_user.c" else []
+        rc, log = _run([tools["gcc"], *cflags, *extra, "-c", src, "-o", obj])
+        log_all += log
+        if rc:
+            (out / "build_log.txt").write_text(log_all, encoding="utf-8")
+            friendly = _friendly_compile_error(log)
+            raise ConfigError((friendly or f"Falha ao compilar {Path(src).name}:") +
+                              f"\n\nDetalhes tecnicos:\n{log.strip()[:3000]}")
+        objs.append(obj)
+
+    elf = out / f"{name}.elf"
+    rc, log = _run([tools["gcc"], *arch, "-T", ld, "-Wl,--gc-sections",
+                    f"-Wl,-Map={out / (name + '.map')}", "--specs=nano.specs",
+                    "--specs=nosys.specs", *objs, "-lm", "-o", elf])
+    log_all += log
+    (out / "build_log.txt").write_text(log_all, encoding="utf-8")
+    if rc:
+        raise ConfigError(f"Falha na ligacao (link):\n{log.strip()[:3000]}")
+    _run([tools["objcopy"], "-O", "binary", elf, out / f"{name}.bin"])
+    _, size_txt = _run([tools["size"], elf])
+    nums = re.findall(r"^\s*(\d+)\s+(\d+)\s+(\d+)", size_txt, re.M)
+    flash = ram = 0
+    if nums:
+        text, data, bss = map(int, nums[0])
+        flash, ram = text + data, data + bss
+    warnings = [l for l in log_all.splitlines() if "warning" in l and "cscript_user" in l
+                or "C-Script [" in l and "warning" in l]
+    return dict(elf=elf, flash=flash, ram=ram, warnings=warnings)
+
+
+def flash(board: dict, elf: Path, settings: dict) -> str:
+    tools = find_tools(settings)
+    if not tools["openocd"].exists():
+        raise ConfigError(f"OpenOCD nao encontrado em {tools['openocd']}.")
+    elf_s = str(elf).replace("\\", "/")
+    rc, log = _run([tools["openocd"], "-s", tools["openocd_scripts"], "-f", board["openocd_cfg"],
+                    "-c", f"program {{{elf_s}}} verify reset exit"])
+    if rc:
+        hint = ""
+        if re.search(r"open failed|unable to open|LIBUSB|No device", log, re.I):
+            hint = ("A placa nao foi encontrada. Confira o cabo USB (precisa ser de dados), "
+                    "se o driver do ST-LINK esta instalado e se nenhum outro programa "
+                    "(STM32CubeIDE, PLECS) esta usando o ST-LINK.\n\n")
+        raise ConfigError(f"{hint}Falha ao gravar a placa.\n\nDetalhes tecnicos:\n{log.strip()[-2500:]}")
+    return log

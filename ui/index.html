@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>plecs2mcu</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 14.5l2-5 2 3 2.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <span>plecs2mcu</span>
+  </div>
+  <div class="proj-name" id="projName">Projeto novo</div>
+  <div class="top-actions">
+    <button class="ghost" id="btnNew">Novo</button>
+    <button class="ghost" id="btnOpen">Abrir projeto…</button>
+    <button class="ghost" id="btnSave">Salvar</button>
+    <button class="ghost" id="btnSaveAs">Salvar como…</button>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="steps" id="steps">
+    <button class="step" data-step="1"><span class="num">1</span><span><b>Modelo</b><small>escolher o C-Script</small></span></button>
+    <button class="step" data-step="2"><span class="num">2</span><span><b>Placa e ligações</b><small>pinos de entrada e saída</small></span></button>
+    <button class="step" data-step="3"><span class="num">3</span><span><b>Gravar</b><small>compilar e enviar à placa</small></span></button>
+    <button class="step" data-step="4"><span class="num">4</span><span><b>Painel ao vivo</b><small>medidas e osciloscópio</small></span></button>
+    <div class="steps-foot" id="stepsFoot"></div>
+  </nav>
+
+  <main>
+    <!-- PASSO 1 -->
+    <section class="page" data-page="1">
+      <h1>1. Modelo do PLECS</h1>
+      <p class="lead">Escolha o arquivo <code>.plecs</code>. O código dos blocos C-Script vai para a placa exatamente como está no modelo.</p>
+      <div class="row">
+        <input id="modelPath" class="grow" placeholder="C:\caminho\do\modelo.plecs" spellcheck="false">
+        <button id="btnBrowseModel">Procurar…</button>
+        <button class="primary" id="btnLoadModel">Ler modelo</button>
+      </div>
+      <div id="modelMsg"></div>
+      <div id="csList" class="cards"></div>
+      <div id="csDetail"></div>
+    </section>
+
+    <!-- PASSO 2 -->
+    <section class="page" data-page="2">
+      <h1>2. Placa e ligações</h1>
+      <div id="needModel" class="empty">Escolha primeiro um C-Script no passo 1.</div>
+      <div id="wiring">
+        <div class="row">
+          <label class="field"><span>Placa</span><select id="boardSel"></select></label>
+          <label class="field"><span>Período da tarefa (µs)</span><input id="tsInput" type="number" step="any" min="1"></label>
+          <div class="field info" id="tsInfo"></div>
+        </div>
+        <div id="validation"></div>
+
+        <h2>Entradas do C-Script <small>o que a placa mede e entrega ao código</small></h2>
+        <table class="io" id="inTable"></table>
+
+        <h2>Saídas do C-Script <small>o que o código calcula e a placa gera</small></h2>
+        <table class="io" id="outTable"></table>
+
+        <h2>Mapa de pinos <small>conectores Arduino da placa</small></h2>
+        <div id="pinMap" class="pinmap"></div>
+
+        <details class="adv">
+          <summary>Opções avançadas</summary>
+          <label class="check"><input type="checkbox" id="optFloat"> Trocar <code>double</code> por <code>float</code> (o FPU do Cortex-M4 só acelera float) — recomendado</label>
+          <label class="check"><input type="checkbox" id="optStop"> Desligar as saídas se o C-Script não couber no período — recomendado</label>
+          <label class="field wide"><span>Pasta do código gerado (relativa ao projeto)</span><input id="optOut" spellcheck="false"></label>
+        </details>
+      </div>
+    </section>
+
+    <!-- PASSO 3 -->
+    <section class="page" data-page="3">
+      <h1>3. Compilar e gravar</h1>
+      <div id="needValid" class="empty">Resolva as ligações no passo 2 primeiro.</div>
+      <div id="runArea">
+        <div id="runSummary"></div>
+        <div class="row actions">
+          <button id="btnBuild">Só compilar</button>
+          <button class="primary big" id="btnFlash">Compilar e gravar na placa</button>
+          <span class="hint">Conecte a placa pelo USB do ST-LINK antes de gravar.</span>
+        </div>
+        <div id="jobBox"></div>
+      </div>
+    </section>
+
+    <!-- PASSO 4 -->
+    <section class="page" data-page="4">
+      <h1>4. Painel ao vivo</h1>
+      <p class="lead">A placa envia as medidas pela USB do ST-LINK. Funciona com o firmware gravado por esta versão do programa.</p>
+      <div class="row">
+        <label class="field"><span>Porta</span><select id="portSel"></select></label>
+        <button id="btnPorts" title="Procurar portas de novo">↻</button>
+        <button class="primary" id="btnConnect">Conectar</button>
+        <span class="pill" id="connState">desconectado</span>
+      </div>
+      <div id="liveMsg"></div>
+      <div id="liveBody">
+        <div class="summary-grid" id="liveStats"></div>
+
+        <h2>Osciloscópio <small>sinais do C-Script, amostrados a cada período da tarefa</small></h2>
+        <div class="scope-ctrl">
+          <label class="field"><span>Janela de tempo</span><select id="scWin"></select></label>
+          <label class="field"><span>Gatilho</span><select id="scTrig"></select></label>
+          <label class="field"><span>Nível</span><input id="scLevel" type="number" step="any" value="1"></label>
+          <label class="field"><span>Borda</span><select id="scEdge"><option value="subida">Subida ↗</option><option value="descida">Descida ↘</option></select></label>
+          <label class="field"><span>Modo</span><select id="scMode"><option value="cont">Contínuo</option><option value="unico">Uma captura</option></select></label>
+          <button class="primary" id="scRun">▶ Iniciar</button>
+          <button id="scForce">Forçar disparo</button>
+          <button id="scCsv">Exportar CSV</button>
+          <span class="pill" id="scState"></span>
+        </div>
+        <div class="scope-wrap">
+          <div id="scLegend" class="legend"></div>
+          <div class="scope-box"><canvas id="scope"></canvas><div id="scTip" class="tip"></div></div>
+        </div>
+        <table class="sum stats" id="scStats"></table>
+        <details class="adv" id="liveLogBox"><summary>Mensagens da placa</summary><pre id="liveLog"></pre></details>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast"></div>
+<script src="wiring.js"></script>
+<script src="live.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

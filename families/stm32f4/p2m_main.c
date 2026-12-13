@@ -1,0 +1,535 @@
+/*
+ * p2m_main.c - framework de tempo real para STM32F4 (acesso direto a registradores).
+ *
+ * Cadeia de tempo (igual ao TSP oficial da Plexim):
+ *   TIM2 (periodo Ts) --TRGO--> ADC1 grupo injetado (todas as entradas analogicas)
+ *   --fim de conversao (JEOC)--> interrupcao: entradas -> C-Script -> saidas
+ * Sem entradas analogicas, a propria interrupcao do TIM2 dispara a tarefa.
+ *
+ * Os novos duties sao escritos com preload: entram no proximo periodo do PWM,
+ * sem glitch. Estouro de tempo (tarefa nao terminou antes do proximo periodo)
+ * desliga as saidas (estado seguro) se P2M_ON_OVERRUN_STOP = 1.
+ *
+ * Telemetria e osciloscopio: USART2 -> USB do ST-LINK (porta COM virtual),
+ * 115200 8N1. Protocolo descrito antes de main().
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include "stm32f4xx.h"
+#include "p2m_config.h"
+#include "p2m_hw.h"
+
+extern float p2m_u[];
+extern float p2m_y[];
+extern float p2m_time;
+void p2m_cs_start(void);
+void p2m_cs_output(void);
+void p2m_cs_update(void);
+
+/* ---------------------------------------------------------------- estado */
+static volatile uint32_t task_count;
+static volatile uint32_t calc_cyc_last, calc_cyc_max;     /* so o C-Script     */
+static volatile uint32_t occ_cnt_max;                     /* desde o disparo    */
+static volatile uint32_t overruns;
+static volatile int stopped;
+static const char * volatile stop_reason;
+
+/* ------------------------------------------------------------ utilidades */
+static void gpio_mode(GPIO_TypeDef *p, uint32_t pin, uint32_t mode, uint32_t af)
+{
+    p->MODER = (p->MODER & ~(3u << (2 * pin))) | (mode << (2 * pin));
+    p->OSPEEDR |= (3u << (2 * pin));
+    if (mode == 2u) {
+        volatile uint32_t *afr = &p->AFR[pin >> 3];
+        uint32_t sh = 4u * (pin & 7u);
+        *afr = (*afr & ~(0xFu << sh)) | (af << sh);
+    }
+}
+
+static void gpio_pull(GPIO_TypeDef *p, uint32_t pin, uint32_t pull)
+{
+    p->PUPDR = (p->PUPDR & ~(3u << (2 * pin))) | (pull << (2 * pin));
+}
+
+static void tim_clock_enable(TIM_TypeDef *t)
+{
+    if (t == TIM1)       RCC->APB2ENR |= RCC_APB2ENR_TIM1EN;
+    else if (t == TIM2)  RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
+    else if (t == TIM3)  RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
+    else if (t == TIM4)  RCC->APB1ENR |= RCC_APB1ENR_TIM4EN;
+    else if (t == TIM5)  RCC->APB1ENR |= RCC_APB1ENR_TIM5EN;
+    (void)RCC->APB1ENR;
+}
+
+static volatile uint32_t *tim_ccr(TIM_TypeDef *t, uint32_t ch)
+{
+    return &t->CCR1 + (ch - 1u);
+}
+
+/* ------------------------------------------------------------------ clock */
+static void clock_init(void)
+{
+    RCC->CR |= RCC_CR_HSION;
+    while (!(RCC->CR & RCC_CR_HSIRDY)) { }
+
+    RCC->APB1ENR |= RCC_APB1ENR_PWREN;
+    PWR->CR = (PWR->CR & ~PWR_CR_VOS) | P2M_PWR_VOS;
+
+    FLASH->ACR = FLASH_ACR_ICEN | FLASH_ACR_DCEN | FLASH_ACR_PRFTEN | P2M_FLASH_WS;
+
+    RCC->CR &= ~RCC_CR_PLLON;
+    while (RCC->CR & RCC_CR_PLLRDY) { }
+    RCC->PLLCFGR = (P2M_PLL_M << RCC_PLLCFGR_PLLM_Pos) |
+                   (P2M_PLL_N << RCC_PLLCFGR_PLLN_Pos) |
+                   (P2M_PLL_P_BITS << RCC_PLLCFGR_PLLP_Pos) |
+                   (P2M_PLL_Q << RCC_PLLCFGR_PLLQ_Pos) |
+                   RCC_PLLCFGR_PLLSRC_HSI;
+    RCC->CR |= RCC_CR_PLLON;
+    while (!(RCC->CR & RCC_CR_PLLRDY)) { }
+
+    RCC->CFGR = P2M_CFGR_PRESCALERS | RCC_CFGR_SW_PLL;
+    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) { }
+    SystemCoreClock = P2M_SYSCLK_HZ;
+
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_GPIOBEN |
+                    RCC_AHB1ENR_GPIOCEN | RCC_AHB1ENR_GPIOHEN;
+    (void)RCC->AHB1ENR;
+
+    /* contador de ciclos para medir o tempo do C-Script */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+/* ------------------------------------------------------------------- UART */
+static void uart_init(void)
+{
+    P2M_UART_RCC_ENABLE();
+    gpio_mode(P2M_UART_TX_PORT, P2M_UART_TX_PIN, 2u, P2M_UART_AF);
+    gpio_mode(P2M_UART_RX_PORT, P2M_UART_RX_PIN, 2u, P2M_UART_AF);
+    P2M_UART->BRR = P2M_UART_BRR;
+    P2M_UART->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+}
+
+static void uart_putc(char c)
+{
+    while (!(P2M_UART->SR & USART_SR_TXE)) { }
+    P2M_UART->DR = (uint8_t)c;
+}
+
+static void uart_puts(const char *s)
+{
+    while (*s) uart_putc(*s++);
+}
+
+static void uart_putu(uint32_t v)
+{
+    char b[11]; int i = 0;
+    do { b[i++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (i) uart_putc(b[--i]);
+}
+
+static void uart_putg(float v)       /* notacao cientifica, 6 digitos; sem printf */
+{
+    if (v != v) { uart_puts("nan"); return; }
+    if (v < 0) { uart_putc('-'); v = -v; }
+    if (v > 3.0e38f) { uart_puts("inf"); return; }
+    if (v < 1.0e-30f) { uart_putc('0'); return; }
+    int e = 0;
+    while (v >= 10.0f) { v *= 0.1f; e++; }
+    while (v < 1.0f)   { v *= 10.0f; e--; }
+    uint32_t m = (uint32_t)(v * 100000.0f + 0.5f);
+    if (m >= 1000000u) { m /= 10u; e++; }
+    uart_putc((char)('0' + m / 100000u));
+    uart_putc('.');
+    for (uint32_t d = 10000u; d; d /= 10u) uart_putc((char)('0' + (m / d) % 10u));
+    uart_putc('e');
+    if (e < 0) { uart_putc('-'); e = -e; }
+    uart_putu((uint32_t)e);
+}
+
+static void uart_putbytes(const void *p, uint32_t n)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    while (n--) uart_putc((char)*b++);
+}
+
+/* ------------------------------------------------------------- saidas */
+static void outputs_write(void)
+{
+    for (int k = 0; k < P2M_NUM_PWM; k++) {
+        const p2m_pwm_t *o = &p2m_pwm[k];
+        float d = (p2m_y[o->y_index] - o->vmin) / (o->vmax - o->vmin);
+        if (d < 0.0f) d = 0.0f;
+        if (d > 1.0f) d = 1.0f;
+        uint32_t arr = o->tim->ARR;
+        uint32_t top = (o->tim->CR1 & TIM_CR1_CMS) ? arr : arr + 1u;
+        *tim_ccr(o->tim, o->ch) = (uint32_t)(d * (float)top + 0.5f);
+    }
+    for (int k = 0; k < P2M_NUM_DOUT; k++) {
+        const p2m_dout_t *o = &p2m_dout[k];
+        o->port->BSRR = (p2m_y[o->y_index] > o->threshold) ? (1u << o->pin)
+                                                           : (1u << (o->pin + 16u));
+    }
+}
+
+static void safe_stop(const char *why)
+{
+    __disable_irq();
+    stopped = 1;
+    stop_reason = why;
+    TIM2->CR1 &= ~TIM_CR1_CEN;
+    for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
+        TIM_TypeDef *t = p2m_pwmtim[k].tim;
+        t->CCR1 = t->CCR2 = t->CCR3 = t->CCR4 = 0;
+        t->EGR = TIM_EGR_UG;
+        if (t == TIM1) t->BDTR &= ~TIM_BDTR_MOE;   /* pinos em alta impedancia */
+        t->CCER = 0;
+    }
+    for (int k = 0; k < P2M_NUM_DOUT; k++)
+        p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
+    __enable_irq();
+}
+
+void p2m_fault(const char *msg)        /* SetErrorMessage() do C-Script */
+{
+    safe_stop(msg);
+}
+
+/* -------------------------------------------------------- osciloscopio
+ * Grava os sinais do C-Script (u... depois y...) num buffer circular a cada
+ * `decim` periodos. Com gatilho, guarda `pre` amostras antes do disparo.
+ * Quando termina, o laco principal envia tudo pela serial (binario float32).
+ */
+enum { SC_IDLE, SC_ARMED, SC_POST, SC_DONE };
+static float scope_buf[P2M_SCOPE_N * P2M_SCOPE_CH];
+static volatile uint32_t scope_state, scope_force;
+static uint32_t scope_decim = 1u, scope_div, scope_w, scope_count, scope_pre, scope_left;
+static int32_t scope_trig = -1;
+static uint32_t scope_rising = 1u;
+static float scope_level, scope_prev;
+
+static inline float sig_value(uint32_t k)
+{
+    return (k < P2M_NUM_U) ? p2m_u[k] : p2m_y[k - P2M_NUM_U];
+}
+
+static inline void scope_sample(void)
+{
+    uint32_t st = scope_state;
+    if (st != SC_ARMED && st != SC_POST) return;
+    if (++scope_div < scope_decim) return;
+    scope_div = 0;
+    float *row = &scope_buf[scope_w * P2M_SCOPE_CH];
+    for (uint32_t k = 0; k < P2M_SCOPE_CH; k++) row[k] = sig_value(k);
+    scope_w = (scope_w + 1u == P2M_SCOPE_N) ? 0u : scope_w + 1u;
+
+    if (st == SC_ARMED) {
+        if (scope_count < 0xFFFFFFF0u) scope_count++;
+        float v = (scope_trig >= 0) ? row[scope_trig] : 0.0f;
+        int hit = 0;
+        if (scope_count > scope_pre) {               /* ja tem as amostras de antes */
+            if (scope_trig < 0 || scope_force) hit = 1;
+            else if (scope_count > 1u)
+                hit = scope_rising ? (scope_prev < scope_level && v >= scope_level)
+                                   : (scope_prev > scope_level && v <= scope_level);
+        }
+        scope_prev = v;
+        if (hit) {
+            scope_left = P2M_SCOPE_N - scope_pre - 1u;
+            scope_state = scope_left ? SC_POST : SC_DONE;
+        }
+    } else if (--scope_left == 0u) {
+        scope_state = SC_DONE;
+    }
+}
+
+/* ------------------------------------------------------------- tarefa */
+static inline void task_step(void)
+{
+    TIM2->SR = ~TIM_SR_UIF;   /* se voltar a 1 ate o fim: estourou o periodo */
+
+    for (int k = 0; k < P2M_NUM_AIN; k++) {
+        const p2m_ain_t *a = &p2m_ain[k];
+        uint32_t raw = (&ADC1->JDR1)[k];
+        p2m_u[a->u_index] = (float)raw * (P2M_ADC_VREF / P2M_ADC_FULL) * a->scale + a->offset;
+    }
+    for (int k = 0; k < P2M_NUM_DIN; k++) {
+        const p2m_din_t *d = &p2m_din[k];
+        uint32_t v = (d->port->IDR >> d->pin) & 1u;
+        p2m_u[d->u_index] = (float)(v ^ d->invert);
+    }
+
+    uint32_t c0 = DWT->CYCCNT;
+    p2m_cs_output();
+    p2m_cs_update();
+    uint32_t cyc = DWT->CYCCNT - c0;
+    p2m_time += P2M_TS;
+
+    if (!stopped) outputs_write();
+
+    calc_cyc_last = cyc;
+    if (cyc > calc_cyc_max) calc_cyc_max = cyc;
+    uint32_t occ = TIM2->CNT;
+    if (occ > occ_cnt_max) occ_cnt_max = occ;
+    task_count++;
+    scope_sample();
+
+    if (TIM2->SR & TIM_SR_UIF) {
+        overruns++;
+        occ_cnt_max = P2M_TASK_ARR + 1u;
+        if (P2M_ON_OVERRUN_STOP)
+            safe_stop("estouro de tempo: o C-Script nao coube no periodo");
+    }
+}
+
+void ADC_IRQHandler(void)
+{
+    if (ADC1->SR & ADC_SR_JEOC) {
+        ADC1->SR = ~(ADC_SR_JEOC | ADC_SR_JSTRT);
+        task_step();
+    }
+}
+
+void TIM2_IRQHandler(void)
+{
+    if (P2M_NUM_AIN == 0 && (TIM2->SR & TIM_SR_UIF))
+        task_step();
+}
+
+/* --------------------------------------------------------- perifericos */
+static void inputs_init(void)
+{
+    for (int k = 0; k < P2M_NUM_DIN; k++) {
+        gpio_mode(p2m_din[k].port, p2m_din[k].pin, 0u, 0u);
+        gpio_pull(p2m_din[k].port, p2m_din[k].pin, p2m_din[k].pull);
+    }
+    if (P2M_NUM_AIN == 0) return;
+
+    RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
+    (void)RCC->APB2ENR;
+    ADC->CCR = (ADC->CCR & ~ADC_CCR_ADCPRE) | ADC_CCR_ADCPRE_0;   /* PCLK2/4 */
+
+    uint32_t jsqr = (uint32_t)(P2M_NUM_AIN - 1) << ADC_JSQR_JL_Pos;
+    for (int k = 0; k < P2M_NUM_AIN; k++) {
+        const p2m_ain_t *a = &p2m_ain[k];
+        gpio_mode(a->port, a->pin, 3u, 0u);                       /* analogico */
+        uint32_t ch = a->channel;
+        jsqr |= ch << (5u * (uint32_t)((k + 1) + 3 - P2M_NUM_AIN));  /* rank k+1 */
+        if (ch < 10u) ADC1->SMPR2 |= (uint32_t)P2M_ADC_SMP << (3u * ch);
+        else          ADC1->SMPR1 |= (uint32_t)P2M_ADC_SMP << (3u * (ch - 10u));
+    }
+    ADC1->JSQR = jsqr;
+    ADC1->CR1 = ADC_CR1_SCAN | ADC_CR1_JEOCIE;
+    ADC1->CR2 = ADC_CR2_ADON |
+                (3u << ADC_CR2_JEXTSEL_Pos) |      /* disparo: TIM2 TRGO */
+                (1u << ADC_CR2_JEXTEN_Pos);        /* borda de subida    */
+    NVIC_SetPriority(ADC_IRQn, 0);
+    NVIC_EnableIRQ(ADC_IRQn);
+}
+
+static void outputs_init(void)
+{
+    for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
+        TIM_TypeDef *t = p2m_pwmtim[k].tim;
+        tim_clock_enable(t);
+        t->CR1 = 0;
+        t->PSC = 0;
+        t->ARR = p2m_pwmtim[k].arr;
+        t->CR1 = TIM_CR1_ARPE | (p2m_pwmtim[k].center ? TIM_CR1_CMS_0 : 0u);
+    }
+    for (int k = 0; k < P2M_NUM_PWM; k++) {
+        const p2m_pwm_t *o = &p2m_pwm[k];
+        TIM_TypeDef *t = o->tim;
+        uint32_t oc = (6u << 4) | (1u << 3);            /* PWM modo 1 + preload */
+        if (o->ch == 1u) t->CCMR1 = (t->CCMR1 & ~0x00FFu) | oc;
+        if (o->ch == 2u) t->CCMR1 = (t->CCMR1 & ~0xFF00u) | (oc << 8);
+        if (o->ch == 3u) t->CCMR2 = (t->CCMR2 & ~0x00FFu) | oc;
+        if (o->ch == 4u) t->CCMR2 = (t->CCMR2 & ~0xFF00u) | (oc << 8);
+        *tim_ccr(t, o->ch) = 0;
+        t->CCER |= 1u << (4u * (o->ch - 1u));
+        gpio_mode(o->port, o->pin, 2u, o->af);
+    }
+    for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
+        TIM_TypeDef *t = p2m_pwmtim[k].tim;
+        if (t == TIM1) t->BDTR |= TIM_BDTR_MOE;
+        t->EGR = TIM_EGR_UG;
+    }
+    for (int k = 0; k < P2M_NUM_DOUT; k++) {
+        p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
+        gpio_mode(p2m_dout[k].port, p2m_dout[k].pin, 1u, 0u);
+    }
+}
+
+static void task_timer_init(void)
+{
+    tim_clock_enable(TIM2);
+    TIM2->CR1 = 0;
+    TIM2->PSC = 0;
+    TIM2->ARR = P2M_TASK_ARR;
+    TIM2->CR2 = (2u << TIM_CR2_MMS_Pos);              /* TRGO = update */
+    TIM2->EGR = TIM_EGR_UG;
+    TIM2->SR = 0;
+    if (P2M_NUM_AIN == 0) {
+        TIM2->DIER = TIM_DIER_UIE;
+        NVIC_SetPriority(TIM2_IRQn, 0);
+        NVIC_EnableIRQ(TIM2_IRQn);
+    }
+}
+
+static void start_all(void)
+{
+    for (int k = 0; k < P2M_NUM_PWMTIM; k++)
+        p2m_pwmtim[k].tim->CR1 |= TIM_CR1_CEN;
+    TIM2->CR1 |= TIM_CR1_CEN;
+}
+
+/* ------------------------------------------------- protocolo serial
+ * Placa -> PC (linhas de texto, campos separados por '|'):
+ *   #INFO|modelo|placa|Ts|N|CH|NU|u0,u1,..,y0,..   identificacao
+ *   #T|tarefas|calc_us|calc_max_us|ocup_max_%|estouros|parado|v0,v1,...
+ *   #STOP|motivo
+ *   #SCOPE|N|CH|dt|pre  + N*CH float32 (little endian) + "\n#END\n"
+ * PC -> placa (uma letra + numeros, fim de linha '\n'):
+ *   I  identificacao        R  zera os maximos
+ *   S decim canal nivel borda pre   arma uma captura (canal -1 = sem gatilho)
+ *   F  forca o disparo      X  cancela a captura
+ */
+#define P2M_NUM_SIG (P2M_NUM_U + P2M_NUM_Y)
+#define P2M_TELE_SIG (P2M_NUM_SIG < 16 ? P2M_NUM_SIG : 16)
+
+static void send_info(void)
+{
+    uart_puts("#INFO|" P2M_MODEL_NAME "|" P2M_BOARD_NAME "|");
+    uart_putg(P2M_TS);
+    uart_putc('|'); uart_putu(P2M_SCOPE_N);
+    uart_putc('|'); uart_putu(P2M_SCOPE_CH);
+    uart_putc('|'); uart_putu(P2M_NUM_U);
+    uart_putc('|');
+    for (int i = 0; i < P2M_NUM_U; i++) { if (i) uart_putc(','); uart_puts(p2m_u_names[i]); }
+    for (int i = 0; i < P2M_NUM_Y; i++) {
+        if (i || P2M_NUM_U) uart_putc(',');
+        uart_puts(p2m_y_names[i]);
+    }
+    uart_putc('\n');
+}
+
+static void telemetry(void)
+{
+    const float us_per_cyc = 1e6f / (float)P2M_SYSCLK_HZ;
+    uart_puts("#T|"); uart_putu(task_count);
+    uart_putc('|'); uart_putg((float)calc_cyc_last * us_per_cyc);
+    uart_putc('|'); uart_putg((float)calc_cyc_max * us_per_cyc);
+    uart_putc('|'); uart_putg((float)occ_cnt_max * 100.0f / (float)(P2M_TASK_ARR + 1u));
+    uart_putc('|'); uart_putu(overruns);
+    uart_putc('|'); uart_putc(stopped ? '1' : '0');
+    uart_putc('|');
+    for (uint32_t k = 0; k < P2M_TELE_SIG; k++) {
+        if (k) uart_putc(',');
+        uart_putg(sig_value(k));
+    }
+    uart_putc('\n');
+    if (stopped) {
+        uart_puts("#STOP|");
+        uart_puts(stop_reason ? stop_reason : "?");
+        uart_putc('\n');
+    }
+}
+
+static void scope_send(void)
+{
+    uart_puts("#SCOPE|"); uart_putu(P2M_SCOPE_N);
+    uart_putc('|'); uart_putu(P2M_SCOPE_CH);
+    uart_putc('|'); uart_putg(P2M_TS * (float)scope_decim);
+    uart_putc('|'); uart_putu(scope_pre);
+    uart_putc('\n');
+    uint32_t r = scope_w;                       /* amostra mais antiga */
+    for (uint32_t i = 0; i < P2M_SCOPE_N; i++) {
+        uart_putbytes(&scope_buf[r * P2M_SCOPE_CH], 4u * P2M_SCOPE_CH);
+        r = (r + 1u == P2M_SCOPE_N) ? 0u : r + 1u;
+    }
+    uart_puts("\n#END\n");
+    scope_state = SC_IDLE;
+}
+
+static void command(char *s)
+{
+    char *p = s + 1;
+    switch (s[0]) {
+    case 'I': send_info(); break;
+    case 'R': calc_cyc_max = 0; occ_cnt_max = 0; break;
+    case 'F': scope_force = 1; break;
+    case 'X': scope_state = SC_IDLE; break;
+    case 'S': {
+        long decim = strtol(p, &p, 10);
+        long ch    = strtol(p, &p, 10);
+        float lvl  = strtof(p, &p);
+        long edge  = strtol(p, &p, 10);
+        long pre   = strtol(p, &p, 10);
+        scope_state = SC_IDLE;
+        __DMB();
+        scope_decim = (decim < 1) ? 1u : (uint32_t)decim;
+        scope_trig = (ch >= 0 && ch < (long)P2M_SCOPE_CH) ? (int32_t)ch : -1;
+        scope_level = lvl;
+        scope_rising = edge ? 1u : 0u;
+        scope_pre = (scope_trig < 0 || pre < 0) ? 0u :
+                    (pre >= (long)P2M_SCOPE_N) ? P2M_SCOPE_N - 1u : (uint32_t)pre;
+        scope_div = scope_decim - 1u;           /* primeira amostra ja no proximo periodo */
+        scope_w = 0; scope_count = 0; scope_force = 0;
+        __DMB();
+        scope_state = SC_ARMED;
+        break;
+    }
+    default: break;
+    }
+}
+
+static void uart_poll_rx(void)
+{
+    static char line[64];
+    static uint32_t len;
+    uint32_t sr = P2M_UART->SR;
+    if (!(sr & (USART_SR_RXNE | USART_SR_ORE))) return;
+    char c = (char)P2M_UART->DR;                /* ler DR tambem limpa o ORE */
+    if (!(sr & USART_SR_RXNE)) return;
+    if (c == '\n' || c == '\r') {
+        if (len) { line[len] = 0; command(line); }
+        len = 0;
+    } else if (len < sizeof(line) - 1u) {
+        line[len++] = c;
+    }
+}
+
+/* --------------------------------------------------------------- main */
+int main(void)
+{
+    clock_init();
+    uart_init();
+#if P2M_HAS_LED
+    gpio_mode(P2M_LED_PORT, P2M_LED_PIN, 1u, 0u);
+#endif
+    uart_puts("\n[p2m] " P2M_MODEL_NAME " em " P2M_BOARD_NAME "\n");
+    send_info();
+
+    inputs_init();
+    outputs_init();
+    task_timer_init();
+    p2m_cs_start();
+    start_all();
+
+    uint32_t t_last = DWT->CYCCNT, ticks = 0;
+    for (;;) {
+        uart_poll_rx();
+        if (scope_state == SC_DONE) scope_send();
+        if (DWT->CYCCNT - t_last >= P2M_SYSCLK_HZ / 4u) {   /* 4 vezes por segundo */
+            t_last = DWT->CYCCNT;
+            telemetry();
+#if P2M_HAS_LED
+            if (++ticks % 2u == 0u)
+                P2M_LED_PORT->ODR ^= 1u << P2M_LED_PIN;     /* pisca = vivo */
+#else
+            (void)ticks;
+#endif
+        }
+    }
+}

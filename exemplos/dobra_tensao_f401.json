@@ -1,0 +1,16 @@
+{
+  "modelo": "C:/Users/Pablo/Desktop/Testes/Testes.plecs",
+  "cscript": "F303/C-Script",
+  "placa": "nucleo_f401re",
+
+  "entradas": [
+    {"sinal": 0, "funcao": "analogica", "pino": "A0", "escala": 1.0, "offset": 0.0}
+  ],
+  "saidas": [
+    {"sinal": 0, "funcao": "analogica", "pino": "D7", "faixa": [0, 3.3], "freq_pwm": 20000}
+  ],
+
+  "forcar_float": true,
+  "parar_se_estourar": true,
+  "saida": "build_dobra_tensao_f401"
+}

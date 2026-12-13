@@ -1,0 +1,283 @@
+"""Conexao serial com a placa: telemetria e osciloscopio (protocolo em p2m_main.c).
+
+Inclui um SIMULADOR que fala o mesmo protocolo, para testar a interface sem placa.
+"""
+from __future__ import annotations
+
+import math
+import random
+import struct
+import threading
+import time
+from collections import deque
+
+SIM_PORT = "SIMULADOR"
+BAUD = 115200
+
+
+def list_ports() -> list[dict]:
+    out = []
+    try:
+        from serial.tools import list_ports as lp
+        for p in lp.comports():
+            stlink = (p.vid == 0x0483) or "stlink" in (p.description or "").lower().replace("-", "")
+            out.append(dict(port=p.device, desc=p.description or p.device, stlink=stlink))
+    except ImportError:
+        pass
+    out.sort(key=lambda d: (not d["stlink"], d["port"]))
+    out.append(dict(port=SIM_PORT, desc="Simulador (sem placa, para testar a tela)", stlink=False))
+    return out
+
+
+def _floats(txt: str) -> list[float]:
+    out = []
+    for x in txt.split(","):
+        try:
+            out.append(float(x))
+        except ValueError:
+            out.append(float("nan"))
+    return out
+
+
+class SerialLink:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.ser = None
+        self.port = None
+        self.thread = None
+        self._reset()
+
+    def _reset(self):
+        self.info = None
+        self.tele = None
+        self.tele_at = 0.0
+        self.stop_reason = None
+        self.log = deque(maxlen=30)
+        self.scope = None
+        self.scope_seq = 0
+        self.armed = False
+        self.error = None
+        self.legacy = False
+
+    # ------------------------------------------------------------ conexao
+    def connect(self, port: str):
+        self.disconnect()
+        self._reset()
+        if port == SIM_PORT:
+            ser = FakeBoard()
+        else:
+            try:
+                import serial
+            except ImportError:
+                raise RuntimeError("Falta o pacote pyserial. Instale com: pip install pyserial")
+            try:
+                ser = serial.Serial(port, BAUD, timeout=0.2)
+            except serial.SerialException as e:
+                msg = str(e)
+                if "Access is denied" in msg or "PermissionError" in msg:
+                    raise RuntimeError(f"A porta {port} esta ocupada por outro programa "
+                                       "(PuTTY, PowerShell, PLECS...). Feche-o e tente de novo.")
+                raise RuntimeError(f"Nao consegui abrir {port}: {msg}")
+        self.ser, self.port = ser, port
+        self.thread = threading.Thread(target=self._reader, args=(ser,), daemon=True)
+        self.thread.start()
+        self.send("I")
+
+    def disconnect(self):
+        ser, self.ser, self.port = self.ser, None, None
+        if ser:
+            try:
+                ser.close()
+            except Exception:
+                pass
+
+    def send(self, cmd: str):
+        ser = self.ser
+        if not ser:
+            raise RuntimeError("Nao conectado a placa.")
+        with self.lock:
+            ser.write((cmd + "\n").encode("ascii"))
+
+    # ------------------------------------------------------------ leitura
+    def _reader(self, ser):
+        pending = b""
+        try:
+            while self.ser is ser:
+                chunk = ser.readline()
+                if not chunk:
+                    continue
+                pending += chunk
+                if not pending.endswith(b"\n"):
+                    continue
+                line, pending = pending.decode("utf-8", "replace").strip(), b""
+                if line.startswith("#SCOPE|"):
+                    self._read_scope(ser, line)
+                elif line:
+                    self._line(line)
+        except Exception as e:  # cabo desconectado, porta sumiu...
+            if self.ser is ser:
+                self.error = f"A conexao caiu: {e}"
+                self.ser = None
+
+    def _read_exact(self, ser, n: int, timeout: float = 5.0) -> bytes:
+        buf, t0 = b"", time.time()
+        while len(buf) < n and time.time() - t0 < timeout and self.ser is ser:
+            buf += ser.read(n - len(buf))
+        return buf
+
+    def _read_scope(self, ser, header: str):
+        try:
+            _, n, ch, dt, pre = header.split("|")
+            n, ch, dt, pre = int(n), int(ch), float(dt), int(pre)
+        except ValueError:
+            self.log.append("captura com cabecalho invalido")
+            return
+        raw = self._read_exact(ser, n * ch * 4)
+        if len(raw) != n * ch * 4:
+            self.log.append("captura incompleta (dados perdidos na serial)")
+            self.armed = False
+            return
+        vals = struct.unpack(f"<{n * ch}f", raw)
+        data = [[vals[i * ch + k] for i in range(n)] for k in range(ch)]
+        self.scope_seq += 1
+        self.scope = dict(seq=self.scope_seq, n=n, ch=ch, dt=dt, pre=pre, data=data,
+                          at=time.time())
+        self.armed = False
+
+    def _line(self, line: str):
+        f = line.split("|")
+        if f[0] == "#T" and len(f) >= 8:
+            try:
+                self.tele = dict(count=int(f[1]), calc=float(f[2]), calc_max=float(f[3]),
+                                 occ=float(f[4]), overruns=int(f[5]), stopped=f[6] == "1",
+                                 values=_floats(f[7]) if f[7] else [])
+                self.tele_at = time.time()
+                if not self.tele["stopped"]:
+                    self.stop_reason = None
+            except ValueError:
+                pass
+        elif f[0] == "#INFO" and len(f) >= 8:
+            names = f[7].split(",") if f[7] else []
+            self.info = dict(model=f[1], board=f[2], ts=float(f[3]), n=int(f[4]),
+                             ch=int(f[5]), nu=int(f[6]), names=names)
+        elif f[0] == "#STOP":
+            self.stop_reason = f[1] if len(f) > 1 else "?"
+        elif f[0] == "#END":
+            pass
+        else:
+            if line.startswith("[p2m]") and "| calc" in line:
+                self.legacy = True     # firmware da versao anterior (sem painel)
+            self.log.append(line)
+
+    # ------------------------------------------------------------- estado
+    def status(self) -> dict:
+        alive = self.ser is not None
+        silent = alive and (time.time() - self.tele_at > 2.0)
+        return dict(connected=alive, port=self.port, error=self.error, info=self.info,
+                    tele=self.tele, silent=silent, stop_reason=self.stop_reason,
+                    log=list(self.log)[-8:], scope_seq=self.scope_seq, armed=self.armed,
+                    legacy=self.legacy)
+
+
+# ============================================================== simulador
+
+class FakeBoard:
+    """Imita o firmware: u0 = seno com ruido, y0 = 2*u0 limitado (o exemplo do F303)."""
+
+    def __init__(self):
+        self.buf = bytearray()
+        self.cv = threading.Condition()
+        self.t0 = time.time()
+        self.ts = 1e-4
+        self.n, self.chn = 500, 2
+        self.names = ["u0", "y0"]
+        self.calc_max = 0.0
+        self.scope_req = None
+        self.closed = False
+        self._push(b"\n[p2m] Simulador em PC\n")
+        self._info()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _sig(self, t: float) -> list[float]:
+        u = 1.4 + 1.1 * math.sin(2 * math.pi * 50 * t) + 0.25 * math.sin(2 * math.pi * 730 * t) \
+            + random.gauss(0, 0.01)
+        return [u, min(max(2 * u, 0.0), 3.3)]
+
+    def _push(self, b: bytes):
+        with self.cv:
+            self.buf += b
+            self.cv.notify_all()
+
+    def _info(self):
+        self._push(f"#INFO|Simulador/C-Script|PC|{self.ts:.6e}|{self.n}|{self.chn}|1|"
+                   f"{','.join(self.names)}\n".encode())
+
+    def _run(self):
+        while not self.closed:
+            time.sleep(0.25)
+            t = time.time() - self.t0
+            calc = 0.5 + random.random() * 0.05
+            self.calc_max = max(self.calc_max, calc)
+            v = ",".join(f"{x:.5e}" for x in self._sig(t))
+            self._push(f"#T|{int(t / self.ts)}|{calc:.5e}|{self.calc_max:.5e}|5.2|0|0|{v}\n".encode())
+            req = self.scope_req
+            if req and self._capture(*req) and self.scope_req is req:
+                self.scope_req = None
+
+    def _capture(self, decim, ch, lvl, edge, pre, force):
+        dt = self.ts * decim
+        t = time.time() - self.t0
+        series = [self._sig(t + k * dt) for k in range(self.n * 4)]
+        start = 0
+        if ch >= 0 and not force:
+            for k in range(max(pre, 1), len(series) - (self.n - pre)):
+                a, b = series[k - 1][ch], series[k][ch]
+                if (edge and a < lvl <= b) or (not edge and a > lvl >= b):
+                    start = k - pre
+                    break
+            else:
+                return False        # sem disparo: continua armado (o PC pode forcar)
+        win = series[start:start + self.n]
+        payload = struct.pack(f"<{self.n * self.chn}f", *[x for row in win for x in row])
+        self._push(f"#SCOPE|{self.n}|{self.chn}|{dt:.6e}|{pre}\n".encode() + payload + b"\n#END\n")
+        self.pending = None
+        return True
+
+    # -- interface parecida com serial.Serial
+    def write(self, b: bytes):
+        for cmd in b.decode().split("\n"):
+            p = cmd.split()
+            if not p:
+                continue
+            if p[0] == "I":
+                self._info()
+            elif p[0] == "R":
+                self.calc_max = 0.0
+            elif p[0] == "S" and len(p) >= 6:
+                decim, ch, lvl, edge, pre = int(p[1]), int(p[2]), float(p[3]), int(p[4]), int(p[5])
+                self.pending = (max(decim, 1), ch, lvl, edge, max(0, min(pre, self.n - 1)) if ch >= 0 else 0)
+                self.scope_req = self.pending + (False,)
+            elif p[0] == "F" and getattr(self, "pending", None):
+                self.scope_req = self.pending + (True,)
+            elif p[0] == "X":
+                self.pending = self.scope_req = None
+
+    def _take(self, n: int | None) -> bytes:
+        with self.cv:
+            if not self.buf:
+                self.cv.wait(0.2)
+            if n is None:
+                i = self.buf.find(b"\n")
+                n = len(self.buf) if i < 0 else i + 1
+            out = bytes(self.buf[:n])
+            del self.buf[:n]
+            return out
+
+    def readline(self) -> bytes:
+        return self._take(None)
+
+    def read(self, n: int) -> bytes:
+        return self._take(n)
+
+    def close(self):
+        self.closed = True

@@ -1,0 +1,351 @@
+/* Passo 4: painel ao vivo (telemetria + osciloscopio pela serial do ST-LINK) */
+"use strict";
+
+/* paleta categorica validada (ordem fixa; a cor segue o sinal, nunca a posicao) */
+const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+const DECIMS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+
+const L = {
+  st: null, polling: false, running: false, armedAt: 0, scope: null, seq: 0,
+  hidden: {}, hoverX: null, lastWinKey: "",
+};
+
+function fmtT(s) {
+  const a = Math.abs(s);
+  if (a === 0) return "0";
+  if (a < 1e-3) return fmt(s * 1e6) + " µs";
+  if (a < 1) return fmt(s * 1e3) + " ms";
+  return fmt(s) + " s";
+}
+function fmtV(v) {
+  if (!isFinite(v)) return "—";
+  const a = Math.abs(v);
+  if (a !== 0 && (a < 1e-3 || a >= 1e5)) return v.toExponential(3).replace(".", ",");
+  return (+v.toPrecision(5)).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
+}
+
+/* ------------------------------------------------------------ portas */
+async function refreshPorts() {
+  const r = await api("ports");
+  if (r.error) return;
+  const cur = $("#portSel").value || r.connected || r.last;
+  $("#portSel").innerHTML = r.ports.map(p =>
+    `<option value="${esc(p.port)}">${esc(p.port === "SIMULADOR" ? p.desc : `${p.port} — ${p.desc}`)}${p.stlink ? "  ✓ ST-LINK" : ""}</option>`).join("");
+  const pick = r.ports.find(p => p.port === cur) || r.ports.find(p => p.stlink) || r.ports[0];
+  if (pick) $("#portSel").value = pick.port;
+}
+
+async function toggleConnect() {
+  if (L.st && L.st.connected) {
+    stopScope(true);
+    L.st = await api("disconnect");
+  } else {
+    $("#connState").className = "pill wait"; $("#connState").textContent = "conectando…";
+    const r = await api("connect", { port: $("#portSel").value });
+    if (r.error) { L.st = null; $("#liveMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderLive(); return; }
+    L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = "";
+  }
+  renderLive();
+  startPolling();
+}
+
+function startPolling() {
+  if (L.polling) return;
+  L.polling = true;
+  const tick = async () => {
+    if (!(L.st && L.st.connected)) { L.polling = false; return; }
+    const r = await api("live");
+    if (!r.error) {
+      L.st = r;
+      if (r.scope_seq !== L.seq) await fetchScope();
+      autoForce();
+      renderLive();
+    }
+    setTimeout(tick, 300);
+  };
+  tick();
+}
+
+/* ------------------------------------------------------------- telas */
+function renderLive() {
+  const st = L.st, on = !!(st && st.connected);
+  updateSteps();
+  $("#btnConnect").textContent = on ? "Desconectar" : "Conectar";
+  $("#btnConnect").className = on ? "" : "primary";
+  $("#portSel").disabled = on;
+  const pill = $("#connState");
+  if (!on) { pill.className = "pill" + (st && st.error ? " err" : ""); pill.textContent = st && st.error ? "conexão perdida" : "desconectado"; }
+  else if (st.silent) { pill.className = "pill wait"; pill.textContent = `${st.port}: sem dados da placa`; }
+  else { pill.className = "pill ok"; pill.textContent = `conectado em ${st.port}`; }
+
+  let msg = "";
+  if (st && st.error) msg += msgBox("err", esc(st.error));
+  if (on && st.legacy) msg += msgBox("warn", "<b>A placa está com um firmware antigo,</b> que não tem o painel. Grave de novo no passo 3 e reconecte.");
+  else if (on && st.silent && !st.info) msg += msgBox("warn", "Nenhum dado chegando. Confira se esta é a porta do ST-LINK e se a placa foi gravada por esta versão. Aperte o botão preto (RESET) da placa se precisar.");
+  if (on && st.info && S.cs && !st.info.model.endsWith("/" + S.cs.path) && st.port !== "SIMULADOR")
+    msg += msgBox("info", `A placa está rodando <b>${esc(st.info.model)}</b>, que não é o C-Script aberto agora (${esc(S.cs.path)}).`);
+  if (on && st.tele && st.tele.stopped)
+    msg += msgBox("err", `<b>Saídas desligadas por segurança:</b> ${esc(st.stop_reason || "?")}. Aperte RESET na placa para recomeçar.`);
+  $("#liveMsg").innerHTML = msg;
+
+  $("#liveBody").style.display = on && st.info ? "" : "none";
+  if (!(on && st.info)) return;
+  renderStats();
+  renderScopeControls();
+  renderScopeState();
+  renderScopeStats();
+  $("#liveLog").textContent = (st.log || []).join("\n") || "(nenhuma)";
+}
+
+function renderStats() {
+  const t = L.st.tele, info = L.st.info;
+  if (!t) { $("#liveStats").innerHTML = ""; return; }
+  const tsUs = info.ts * 1e6;
+  const tiles = [
+    ["Estado", t.stopped ? "✖ PARADO" : "● Rodando", t.stopped ? "saídas desligadas" : `há ${fmtT(t.count * info.ts)}`, t.stopped],
+    ["Cálculo do C-Script", fmt(t.calc) + " µs", `máx ${fmt(t.calc_max)} µs (${fmt(t.calc_max / tsUs * 100)} % do período)`, false],
+    ["Ocupação máxima", fmt(t.occ) + " %", `do período de ${fmt(tsUs)} µs`, t.occ > 80],
+    ["Estouros de tempo", String(t.overruns), t.overruns ? "o C-Script não coube no período" : "nenhum", t.overruns > 0],
+  ];
+  $("#liveStats").innerHTML = tiles.map(([k, v, sub, bad]) =>
+    `<div class="stat${bad ? " alarm" : ""}"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join("") +
+    `<div class="stat"><div class="k">Máximos</div><div class="v" style="font-size:14px;margin-top:6px"><button id="btnResetMax">Zerar máximos</button></div></div>`;
+}
+
+function chNames() {
+  const info = L.st.info;
+  return info.names.slice(0, info.ch);
+}
+
+function renderScopeControls() {
+  const info = L.st.info, names = chNames();
+  const key = `${info.model}|${info.ts}|${info.n}|${names.join(",")}`;
+  if (key === L.lastWinKey) return;          /* so recria quando muda a placa/firmware */
+  L.lastWinKey = key;
+  const curWin = $("#scWin").value;
+  $("#scWin").innerHTML = DECIMS.map(d =>
+    `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(d * info.ts)})</option>`).join("");
+  const def = DECIMS.find(d => info.n * d * info.ts >= 0.04) || 1;   /* ~40 ms: alguns ciclos de 50/60 Hz */
+  $("#scWin").value = DECIMS.includes(+curWin) ? curWin : def;
+  const curTrig = $("#scTrig").value;
+  $("#scTrig").innerHTML = `<option value="-1">Livre (sem gatilho)</option>` +
+    names.map((n, k) => `<option value="${k}">${esc(n)}</option>`).join("");
+  $("#scTrig").value = curTrig !== "" && +curTrig < names.length ? curTrig : (names.length ? "0" : "-1");
+  $("#scLegend").innerHTML = names.map((n, k) =>
+    `<label><input type="checkbox" data-ch="${k}"${L.hidden[n] ? "" : " checked"}><span class="sw" style="background:${SERIES[k % 8]}"></span>${esc(n)}</label>`).join("");
+  drawScope();
+}
+
+function renderScopeState() {
+  const el = $("#scState");
+  $("#scRun").textContent = L.running ? "■ Parar" : "▶ Iniciar";
+  $("#scRun").className = L.running ? "" : "primary";
+  $("#scForce").disabled = !L.st.armed;
+  $("#scCsv").disabled = !L.scope;
+  if (L.st.armed) { el.className = "pill wait"; el.textContent = +$("#scTrig").value >= 0 ? "aguardando disparo…" : "capturando…"; }
+  else if (L.running) { el.className = "pill ok"; el.textContent = "recebendo"; }
+  else { el.className = "pill"; el.textContent = L.scope ? "parado" : ""; }
+}
+
+/* ------------------------------------------------------- osciloscopio */
+async function armScope() {
+  const info = L.st.info, trig = +$("#scTrig").value;
+  const r = await api("scope_arm", {
+    decim: +$("#scWin").value, trig_ch: trig, level: parseFloat($("#scLevel").value) || 0,
+    edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
+  });
+  if (r.error) { toast(r.error.message); L.running = false; return; }
+  L.armedAt = Date.now();
+  L.forced = false;
+  L.st.armed = true;
+}
+
+function stopScope(silent) {
+  L.running = false;
+  if (L.st && L.st.connected && L.st.armed) api("scope_cancel");
+  if (L.st) L.st.armed = false;
+  if (!silent) renderLive();
+}
+
+/* modo automatico: sem disparo por muito tempo, forca (como um osciloscopio em AUTO) */
+function autoForce() {
+  if (!L.running || !L.st.armed) return;
+  const winS = +$("#scWin").value * L.st.info.n * L.st.info.ts;
+  const age = Date.now() - L.armedAt, tForce = Math.max(1500, 3000 * winS + 1200);
+  if (+$("#scTrig").value >= 0 && !L.forced && age > tForce) { api("scope_force"); L.forced = true; }
+  /* captura perdida na serial (ou comando nao chegou): arma de novo */
+  if (age > tForce + 1000 * winS + 4000) armScope();
+}
+
+async function fetchScope() {
+  const d = await api("scope_data");
+  L.seq = L.st.scope_seq;
+  if (d.error || !d.seq) return;
+  L.scope = d;
+  drawScope();
+  if (L.running && $("#scMode").value === "cont") await armScope();
+  else L.running = false;
+}
+
+function chStats(arr) {
+  let mn = Infinity, mx = -Infinity, sum = 0, sq = 0, n = 0;
+  for (const v of arr) { if (!isFinite(v)) continue; mn = Math.min(mn, v); mx = Math.max(mx, v); sum += v; sq += v * v; n++; }
+  return n ? { mn, mx, avg: sum / n, rms: Math.sqrt(sq / n), pp: mx - mn } : null;
+}
+
+function renderScopeStats() {
+  const names = chNames(), t = L.st.tele;
+  const nu = L.st.info.nu;
+  let h = `<tr><th>Sinal</th><th>Agora</th><th>Média</th><th>Mínimo</th><th>Máximo</th><th>Pico a pico</th><th>RMS</th></tr>`;
+  L.st.info.names.forEach((n, k) => {
+    const now = t && t.values[k] !== undefined ? fmtV(t.values[k]) : "—";
+    const s = L.scope && k < L.scope.ch ? chStats(L.scope.data[k]) : null;
+    const sw = k < names.length ? `<span class="sw" style="background:${SERIES[k % 8]}"></span> ` : "";
+    h += `<tr><td>${sw}<code>${esc(n)}</code> <span class="hint">${k < nu ? "entrada" : "saída"}</span></td><td>${now}</td>` +
+      (s ? `<td>${fmtV(s.avg)}</td><td>${fmtV(s.mn)}</td><td>${fmtV(s.mx)}</td><td>${fmtV(s.pp)}</td><td>${fmtV(s.rms)}</td>`
+         : `<td colspan="5" class="hint" style="text-align:center">${k < names.length ? "inicie uma captura" : "fora do osciloscópio (máx. 8 sinais)"}</td>`) + "</tr>";
+  });
+  $("#scStats").innerHTML = h;
+}
+
+function niceStep(range, target) {
+  const raw = range / target, p = Math.pow(10, Math.floor(Math.log10(raw)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p;
+  return 10 * p;
+}
+
+function scopeGeom() {
+  const cv = $("#scope"), d = L.scope;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  const pad = { l: 64, r: 14, t: 12, b: 30 };
+  const vis = d ? d.data.map((a, k) => k).filter(k => !L.hidden[chNames()[k]]) : [];
+  let lo = Infinity, hi = -Infinity;
+  for (const k of vis) for (const v of d.data[k]) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  if (!isFinite(lo)) { lo = 0; hi = 1; }
+  if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
+  const m = (hi - lo) * 0.08; lo -= m; hi += m;
+  const t0 = d ? -d.pre * d.dt : 0, t1 = d ? (d.n - 1 - d.pre) * d.dt : 1;
+  return { cv, W, H, pad, vis, lo, hi, t0, t1,
+    x: t => pad.l + (t - t0) / (t1 - t0) * (W - pad.l - pad.r),
+    y: v => pad.t + (hi - v) / (hi - lo) * (H - pad.t - pad.b) };
+}
+
+function drawScope() {
+  const g = scopeGeom(), d = L.scope, cv = g.cv;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = g.W * dpr; cv.height = g.H * dpr;
+  const c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, g.W, g.H);
+  c.font = "12px Segoe UI, sans-serif";
+  if (!d) {
+    c.fillStyle = "#66707d"; c.textAlign = "center";
+    c.fillText("Escolha a janela e o gatilho e clique em Iniciar.", g.W / 2, g.H / 2);
+    return;
+  }
+  /* grade e eixos (recessivos) */
+  const ys = niceStep(g.hi - g.lo, 6), xs = niceStep(g.t1 - g.t0, 8);
+  c.strokeStyle = "#eef1f4"; c.lineWidth = 1; c.fillStyle = "#66707d";
+  c.textAlign = "right"; c.textBaseline = "middle";
+  for (let v = Math.ceil(g.lo / ys) * ys; v <= g.hi; v += ys) {
+    const y = Math.round(g.y(v)) + 0.5;
+    c.beginPath(); c.moveTo(g.pad.l, y); c.lineTo(g.W - g.pad.r, y); c.stroke();
+    c.fillText(fmtV(+v.toPrecision(6)), g.pad.l - 8, y);
+  }
+  c.textAlign = "center"; c.textBaseline = "top";
+  for (let t = Math.ceil(g.t0 / xs) * xs; t <= g.t1 + 1e-12; t += xs) {
+    const x = Math.round(g.x(t)) + 0.5;
+    c.beginPath(); c.moveTo(x, g.pad.t); c.lineTo(x, g.H - g.pad.b); c.stroke();
+    c.fillText(fmtT(+t.toPrecision(6)), x, g.H - g.pad.b + 8);
+  }
+  c.strokeStyle = "#c9d1db";
+  c.strokeRect(g.pad.l + 0.5, g.pad.t + 0.5, g.W - g.pad.l - g.pad.r - 1, g.H - g.pad.t - g.pad.b - 1);
+  /* gatilho: instante (t = 0) e nivel */
+  const trig = +$("#scTrig").value;
+  if (d.pre > 0) {
+    c.setLineDash([4, 4]); c.strokeStyle = "#8a94a1";
+    const x = Math.round(g.x(0)) + 0.5;
+    c.beginPath(); c.moveTo(x, g.pad.t); c.lineTo(x, g.H - g.pad.b); c.stroke();
+    const lv = parseFloat($("#scLevel").value);
+    if (trig >= 0 && isFinite(lv) && lv > g.lo && lv < g.hi) {
+      const y = Math.round(g.y(lv)) + 0.5;
+      c.beginPath(); c.moveTo(g.pad.l, y); c.lineTo(g.W - g.pad.r, y); c.stroke();
+      c.fillStyle = "#66707d"; c.textAlign = "left"; c.textBaseline = "bottom";
+      c.fillText("gatilho", g.pad.l + 6, y - 2);
+    }
+    c.setLineDash([]);
+  }
+  /* sinais */
+  c.save();
+  c.beginPath(); c.rect(g.pad.l, g.pad.t, g.W - g.pad.l - g.pad.r, g.H - g.pad.t - g.pad.b); c.clip();
+  c.lineWidth = 2; c.lineJoin = "round";
+  for (const k of g.vis) {
+    c.strokeStyle = SERIES[k % 8];
+    c.beginPath();
+    d.data[k].forEach((v, i) => {
+      const x = g.x((i - d.pre) * d.dt), y = g.y(v);
+      i ? c.lineTo(x, y) : c.moveTo(x, y);
+    });
+    c.stroke();
+  }
+  c.restore();
+  /* cursor */
+  if (L.hoverX !== null && g.vis.length) {
+    const i = Math.max(0, Math.min(d.n - 1, Math.round((g.t0 + (L.hoverX - g.pad.l) / (g.W - g.pad.l - g.pad.r) * (g.t1 - g.t0)) / d.dt + d.pre)));
+    const x = g.x((i - d.pre) * d.dt);
+    c.strokeStyle = "#1d2530"; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(Math.round(x) + 0.5, g.pad.t); c.lineTo(Math.round(x) + 0.5, g.H - g.pad.b); c.stroke();
+    for (const k of g.vis) {
+      c.fillStyle = SERIES[k % 8]; c.strokeStyle = "#fff"; c.lineWidth = 2;
+      c.beginPath(); c.arc(x, g.y(d.data[k][i]), 4.5, 0, 7); c.fill(); c.stroke();
+    }
+    const tip = $("#scTip");
+    tip.innerHTML = `<div class="hint">t = ${fmtT((i - d.pre) * d.dt)}</div>` + g.vis.map(k =>
+      `<div class="r"><span class="sw" style="background:${SERIES[k % 8]}"></span><b>${esc(chNames()[k])}</b> ${fmtV(d.data[k][i])}</div>`).join("");
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = (x + 14 + tw > g.W ? x - 14 - tw : x + 14) + "px";
+    tip.style.top = (g.pad.t + 6) + "px";
+  } else $("#scTip").style.display = "none";
+}
+
+function exportCsv() {
+  const d = L.scope; if (!d) return;
+  const names = chNames().slice(0, d.ch);
+  let out = "t_s;" + names.join(";") + "\r\n";
+  for (let i = 0; i < d.n; i++)
+    out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => d.data[k][i].toPrecision(7))].join(";").replace(/\./g, ",") + "\r\n";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([out], { type: "text/csv" }));
+  a.download = `captura_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function bindLive() {
+  $("#btnPorts").onclick = refreshPorts;
+  $("#btnConnect").onclick = toggleConnect;
+  $("#liveStats").addEventListener("click", e => { if (e.target.id === "btnResetMax") api("reset_max").then(() => toast("Máximos zerados")); });
+  $("#scRun").onclick = async () => {
+    if (L.running) { stopScope(); return; }
+    L.running = true; await armScope(); renderLive();
+  };
+  $("#scForce").onclick = () => api("scope_force");
+  $("#scCsv").onclick = exportCsv;
+  /* mudar janela/gatilho com captura em andamento: rearma com os novos ajustes */
+  for (const id of ["#scWin", "#scTrig", "#scLevel", "#scEdge"])
+    $(id).addEventListener("change", () => { drawScope(); if (L.running) armScope(); });
+  $("#scLegend").addEventListener("change", e => {
+    const k = +e.target.dataset.ch; L.hidden[chNames()[k]] = !e.target.checked; drawScope();
+  });
+  const cv = $("#scope");
+  cv.addEventListener("mousemove", e => { L.hoverX = e.offsetX; drawScope(); });
+  cv.addEventListener("mouseleave", () => { L.hoverX = null; drawScope(); });
+  window.addEventListener("resize", () => { if (S.step === 4) drawScope(); });
+}
+
+async function enterLive() {
+  await refreshPorts();
+  renderLive();
+  drawScope();
+}

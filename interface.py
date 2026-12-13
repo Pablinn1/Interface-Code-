@@ -1,0 +1,387 @@
+"""plecs2mcu - interface grafica.
+
+Abre uma janela (Edge em modo aplicativo, ou o navegador padrao) servida por um
+servidor local em 127.0.0.1. Fecha sozinho quando a janela e fechada.
+
+  python interface.py                 abre a janela
+  python interface.py --sem-janela --porta 8765 --token dev   (desenvolvimento)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from p2m import toolchain  # noqa: E402
+from p2m.serial_link import SerialLink, list_ports  # noqa: E402
+from p2m.generator import ConfigError, make_plan  # noqa: E402
+from p2m.service import (default_output, describe_board, describe_model,  # noqa: E402
+                         list_boards, plan_summary, prepare)
+
+ROOT = Path(__file__).resolve().parent
+UI_DIR = ROOT / "ui"
+WORKSPACE = Path.home() / "Documents" / "plecs2mcu"
+SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface.json"
+
+
+# --------------------------------------------------------------- utilidades
+
+def load_settings() -> dict:
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(**kw):
+    s = load_settings()
+    s.update(kw)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def split_error(e: Exception) -> dict:
+    msg = str(e)
+    if "\n\nDetalhes tecnicos:\n" in msg:
+        m, d = msg.split("\n\nDetalhes tecnicos:\n", 1)
+        return dict(message=m, details=d)
+    return dict(message=msg, details="")
+
+
+def project_dir(req: dict) -> Path:
+    p = req.get("project_path")
+    if p:
+        return Path(p).resolve().parent
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    return WORKSPACE
+
+
+_DIALOG = r'''
+import sys, tkinter as tk
+from tkinter import filedialog
+r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
+kind, init, name = sys.argv[1], sys.argv[2], sys.argv[3]
+ft = {"plecs": [("Modelo do PLECS", "*.plecs")], "json": [("Projeto plecs2mcu", "*.json")]}
+if kind == "save":
+    p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
+                                     filetypes=ft["json"], initialdir=init or None,
+                                     initialfile=name)
+else:
+    p = filedialog.askopenfilename(title="Abrir", filetypes=ft[kind] + [("Todos", "*.*")],
+                                   initialdir=init or None)
+sys.stdout.write(p or "")
+'''
+
+
+def file_dialog(kind: str, initial: str = "", name: str = "") -> str:
+    init_dir = ""
+    if initial:
+        ip = Path(initial)
+        init_dir = str(ip if ip.is_dir() else ip.parent)
+    exe = sys.executable
+    if exe.lower().endswith("pythonw.exe"):
+        exe = exe[:-5] + ".exe"
+    r = subprocess.run([exe, "-c", _DIALOG, kind, init_dir, name],
+                       capture_output=True, text=True, encoding="utf-8",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return r.stdout.strip().replace("/", os.sep)
+
+
+# ---------------------------------------------------------- tarefa (build)
+
+class Job:
+    def __init__(self, action: str):
+        self.id = secrets.token_hex(4)
+        self.action = action
+        self.state = "rodando"
+        labels = ["Conferir ligações e gerar o código", "Compilar"]
+        if action == "gravar":
+            labels.append("Gravar na placa")
+        self.steps = [dict(label=l, state="pendente") for l in labels]
+        self.result: dict = {}
+        self.error: dict | None = None
+        self.started = time.time()
+
+    def step(self, k: int, state: str):
+        self.steps[k]["state"] = state
+
+    def to_json(self):
+        return dict(id=self.id, action=self.action, state=self.state, steps=self.steps,
+                    result=self.result, error=self.error,
+                    elapsed=round(time.time() - self.started, 1))
+
+
+JOB: Job | None = None
+LINK = SerialLink()
+JOB_LOCK = threading.Lock()
+
+
+def run_job(job: Job, proj: dict, pdir: Path):
+    k = 0
+    try:
+        job.step(0, "rodando")
+        plan, out, name = prepare(proj, pdir)
+        job.result.update(summary=plan_summary(plan), out=str(out))
+        job.step(0, "ok"); k = 1
+        job.step(1, "rodando")
+        settings = proj.get("ferramentas", {})
+        res = toolchain.build(plan.board, out, settings, name="firmware")
+        b = plan.board
+        job.result.update(flash=res["flash"], ram=res["ram"], flash_kb=b["flash_kb"],
+                          ram_kb=b["ram_kb"], warnings=res["warnings"], elf=str(res["elf"]))
+        job.step(1, "ok")
+        if job.action == "gravar":
+            k = 2
+            job.step(2, "rodando")
+            toolchain.flash(b, res["elf"], settings)
+            job.step(2, "ok")
+        job.state = "ok"
+    except ConfigError as e:
+        job.step(k, "erro")
+        job.error = split_error(e)
+        job.state = "erro"
+    except Exception as e:  # erro inesperado: mostra o traceback nos detalhes
+        job.step(k, "erro")
+        job.error = dict(message=f"Erro inesperado: {e}", details=traceback.format_exc())
+        job.state = "erro"
+
+
+# ------------------------------------------------------------------ HTTP
+
+class App:
+    token = ""
+    last_ping = 0.0
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "plecs2mcu"
+
+    def log_message(self, fmt, *args):  # silencioso
+        pass
+
+    # -- respostas
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    # -- GET: arquivos da interface
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/":
+            path = "/index.html"
+        f = (UI_DIR / path.lstrip("/")).resolve()
+        if UI_DIR.resolve() not in f.parents or not f.is_file():
+            return self._send(404, b"nao encontrado", "text/plain")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}.get(
+            f.suffix, "application/octet-stream")
+        self._send(200, f.read_bytes(), ctype)
+
+    # -- POST: API
+    def do_POST(self):
+        if self.headers.get("X-Token") != App.token:
+            return self._json(dict(error=dict(message="acesso negado")), 403)
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            req = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._json(dict(error=dict(message="pedido invalido")), 400)
+        name = urlparse(self.path).path.removeprefix("/api/")
+        fn = getattr(self, "api_" + name, None)
+        if not fn:
+            return self._json(dict(error=dict(message="funcao desconhecida")), 404)
+        try:
+            self._json(fn(req))
+        except ConfigError as e:
+            self._json(dict(error=split_error(e)))
+        except (KeyError, ValueError) as e:
+            self._json(dict(error=dict(message=f"Dado invalido: {e}", details="")))
+        except Exception as e:
+            self._json(dict(error=dict(message=f"Erro inesperado: {e}",
+                                       details=traceback.format_exc())))
+
+    # -- API
+    def api_ping(self, req):
+        App.last_ping = time.time()
+        return dict(ok=True)
+
+    def api_start(self, req):
+        s = load_settings()
+        return dict(boards=list_boards(), last_project=s.get("last_project"),
+                    last_model=s.get("last_model"), workspace=str(WORKSPACE))
+
+    def api_board(self, req):
+        return describe_board(req["id"])
+
+    def api_browse(self, req):
+        return dict(path=file_dialog(req["kind"], req.get("initial", ""), req.get("name", "")))
+
+    def api_model(self, req):
+        d = describe_model(req["path"])
+        save_settings(last_model=d["path"])
+        return d
+
+    def api_open_project(self, req):
+        p = Path(req["path"])
+        proj = json.loads(p.read_text(encoding="utf-8"))
+        m = Path(proj.get("modelo", ""))
+        if proj.get("modelo") and not m.is_absolute():
+            proj["modelo"] = str((p.parent / m).resolve())
+        save_settings(last_project=str(p))
+        return dict(project=proj, path=str(p))
+
+    def api_save_project(self, req):
+        p = Path(req["path"])
+        if p.suffix.lower() != ".json":
+            p = p.with_suffix(".json")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(req["project"], indent=2, ensure_ascii=False), encoding="utf-8")
+        save_settings(last_project=str(p))
+        return dict(path=str(p))
+
+    def api_validate(self, req):
+        proj = req["project"]
+        plan = make_plan(proj, project_dir(req))
+        s = plan_summary(plan)
+        s["out"] = str(project_dir(req) / default_output(proj))
+        return s
+
+    def api_run(self, req):
+        global JOB
+        with JOB_LOCK:
+            if JOB and JOB.state == "rodando":
+                return dict(error=dict(message="Já existe uma compilação em andamento.",
+                                       details=""))
+            JOB = Job("gravar" if req.get("action") == "gravar" else "compilar")
+            threading.Thread(target=run_job, args=(JOB, req["project"], project_dir(req)),
+                             daemon=True).start()
+            return JOB.to_json()
+
+    def api_job(self, req):
+        return JOB.to_json() if JOB else dict(state="nenhum")
+
+    def api_open_folder(self, req):
+        p = Path(req["path"])
+        if not p.is_dir():
+            raise ConfigError("A pasta ainda nao existe. Compile primeiro.")
+        os.startfile(p)  # noqa: S606 - abre no Explorer, pedido pelo usuario
+        return dict(ok=True)
+
+
+    # -- painel ao vivo
+    def api_ports(self, req):
+        s = load_settings()
+        return dict(ports=list_ports(), connected=LINK.port, last=s.get("last_port"))
+
+    def api_connect(self, req):
+        try:
+            LINK.connect(req["port"])
+        except RuntimeError as e:
+            raise ConfigError(str(e))
+        save_settings(last_port=req["port"])
+        return LINK.status()
+
+    def api_disconnect(self, req):
+        LINK.disconnect()
+        return LINK.status()
+
+    def api_live(self, req):
+        return LINK.status()
+
+    def _cmd(self, cmd):
+        try:
+            LINK.send(cmd)
+        except (RuntimeError, OSError) as e:
+            raise ConfigError(str(e))
+
+    def api_scope_arm(self, req):
+        decim = max(1, int(req.get("decim", 1)))
+        ch = int(req.get("trig_ch", -1))
+        lvl = float(req.get("level", 0.0))
+        edge = 1 if req.get("edge", "subida") == "subida" else 0
+        pre = max(0, int(req.get("pre", 0)))
+        self._cmd(f"S {decim} {ch} {lvl:.7g} {edge} {pre}")
+        LINK.armed = True
+        return dict(ok=True)
+
+    def api_scope_force(self, req):
+        self._cmd("F")
+        return dict(ok=True)
+
+    def api_scope_cancel(self, req):
+        self._cmd("X")
+        LINK.armed = False
+        return dict(ok=True)
+
+    def api_reset_max(self, req):
+        self._cmd("R")
+        return dict(ok=True)
+
+    def api_scope_data(self, req):
+        return LINK.scope or dict(seq=0)
+
+
+# ------------------------------------------------------------------ janela
+
+def open_window(url: str):
+    edge = [Path(os.environ.get(v, "")) / "Microsoft/Edge/Application/msedge.exe"
+            for v in ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData")]
+    exe = next((str(e) for e in edge if e.is_file()), None) or shutil.which("msedge") \
+        or shutil.which("chrome")
+    if exe:
+        subprocess.Popen([exe, f"--app={url}", "--window-size=1320,900"])
+    else:
+        webbrowser.open(url)
+
+
+def watchdog(server: ThreadingHTTPServer):
+    """Encerra o servidor quando a janela fica muito tempo sem dar sinal de vida."""
+    while True:
+        time.sleep(5)
+        if App.last_ping and time.time() - App.last_ping > 25:
+            server.shutdown()
+            return
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Interface do plecs2mcu")
+    ap.add_argument("--porta", type=int, default=0)
+    ap.add_argument("--token", default="")
+    ap.add_argument("--sem-janela", action="store_true")
+    a = ap.parse_args()
+    App.token = a.token or secrets.token_urlsafe(16)
+    server = ThreadingHTTPServer(("127.0.0.1", a.porta), Handler)
+    url = f"http://127.0.0.1:{server.server_address[1]}/?t={App.token}"
+    print(f"plecs2mcu: interface em {url}", flush=True)
+    if not a.sem_janela:
+        threading.Thread(target=watchdog, args=(server,), daemon=True).start()
+        open_window(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

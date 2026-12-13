@@ -1,0 +1,55 @@
+{
+  "name": "Nucleo-F401RE",
+  "family": "stm32f4",
+  "mcu": "STM32F401RETx",
+  "cmsis_device": "STM32F401xE",
+  "startup": "startup_stm32f401xe.s",
+  "flash_kb": 512,
+  "ram_kb": 96,
+  "fpu": "fpv4-sp-d16",
+  "sysclk_mhz": 84,
+  "timer_clk_mhz": 84,
+  "clock": {"source": "HSI", "pll_m": 16, "pll_n": 336, "pll_p": 4, "pll_q": 7,
+            "apb1_div": 2, "apb2_div": 1, "flash_ws": 2, "apb1_mhz": 42},
+  "linker": "STM32F401RETX_FLASH.ld",
+  "uart": {"usart": "USART2", "tx": "PA2", "rx": "PA3", "af": 7, "baud": 115200},
+  "adc_vref": 3.3,
+  "adc_bits": 12,
+  "has_dac": false,
+  "openocd_cfg": "board/st_nucleo_f4.cfg",
+  "led": "PA5",
+  "button": "PC13",
+  "reserved": {
+    "PA2": "USART2 TX (USB do ST-LINK)",
+    "PA3": "USART2 RX (USB do ST-LINK)",
+    "PA13": "SWDIO (gravacao)",
+    "PA14": "SWCLK (gravacao)"
+  },
+  "task_timer": "TIM2",
+  "connectors": {
+    "A0": "PA0", "A1": "PA1", "A2": "PA4", "A3": "PB0", "A4": "PC1", "A5": "PC0",
+    "D2": "PA10", "D3": "PB3", "D4": "PB5", "D5": "PB4", "D6": "PB10", "D7": "PA8",
+    "D8": "PA9", "D9": "PC7", "D10": "PB6", "D11": "PA7", "D12": "PA6", "D13": "PA5"
+  },
+  "analog_in": {
+    "PA0": 0, "PA1": 1, "PA4": 4, "PA5": 5, "PA6": 6, "PA7": 7,
+    "PB0": 8, "PB1": 9, "PC0": 10, "PC1": 11, "PC2": 12, "PC3": 13, "PC4": 14, "PC5": 15
+  },
+  "pwm_out": {
+    "PA8":  {"timer": "TIM1", "ch": 1, "af": 1},
+    "PA9":  {"timer": "TIM1", "ch": 2, "af": 1},
+    "PA10": {"timer": "TIM1", "ch": 3, "af": 1},
+    "PA11": {"timer": "TIM1", "ch": 4, "af": 1},
+    "PA6":  {"timer": "TIM3", "ch": 1, "af": 2},
+    "PA7":  {"timer": "TIM3", "ch": 2, "af": 2},
+    "PC7":  {"timer": "TIM3", "ch": 2, "af": 2},
+    "PB0":  {"timer": "TIM3", "ch": 3, "af": 2},
+    "PB1":  {"timer": "TIM3", "ch": 4, "af": 2},
+    "PB4":  {"timer": "TIM3", "ch": 1, "af": 2},
+    "PB5":  {"timer": "TIM3", "ch": 2, "af": 2},
+    "PB6":  {"timer": "TIM4", "ch": 1, "af": 2},
+    "PB7":  {"timer": "TIM4", "ch": 2, "af": 2},
+    "PB8":  {"timer": "TIM4", "ch": 3, "af": 2},
+    "PB9":  {"timer": "TIM4", "ch": 4, "af": 2}
+  }
+}
