@@ -37,6 +37,7 @@ class CoderModel:
     h_files: list[Path] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     has_params: bool = False
+    params: list[CoderPort] = field(default_factory=list)   # <base>_P (ajustaveis)
 
     @property
     def title(self) -> str:
@@ -160,6 +161,8 @@ def read_coder_folder(folder: str | Path) -> CoderModel:
     m.inputs = _parse_struct(header, b, "ExternalInputs")
     m.outputs = _parse_struct(header, b, "ExternalOutputs")
     m.has_params = bool(re.search(re.escape(b) + r"_Parameters\s*;", header))
+    if m.has_params:
+        m.params = _parse_struct(header, b, "Parameters")
 
     all_c = "\n".join(_read(c) for c in m.c_files)
     st = re.search(r"const\s+(?:float|double)\s+" + re.escape(b) +

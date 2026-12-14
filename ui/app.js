@@ -22,7 +22,7 @@ function msgBox(kind, html, details) {
 }
 function toast(t) {
   const el = $("#toast"); el.textContent = t; el.classList.add("show");
-  clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), 2200);
+  clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("show"), Math.max(2200, t.length * 60));
 }
 
 async function api(name, body = {}) {
@@ -250,7 +250,11 @@ async function openProject(path) {
   S.dirty = false;
   renderBlocks(); renderWiring(); await validate();
   go(S.valid ? 3 : (S.blocks.some(b => b.problems.length) ? 1 : 2));
-  toast("Projeto aberto");
+  const dropped = S.ioDropped || [];
+  toast(dropped.length
+    ? `Projeto aberto, mas a tela liga cada saída a um só pino. Ficou de fora: ${dropped.join(", ")}. ` +
+      "Se salvar, essa ligação some do projeto (pela linha de comando ela continua valendo)."
+    : "Projeto aberto");
 }
 
 async function saveProject(as) {

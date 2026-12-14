@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import secrets
 import shutil
@@ -27,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m import toolchain  # noqa: E402
 from p2m.serial_link import SIM_PORT, SerialLink, list_ports  # noqa: E402
-from p2m.generator import ConfigError, make_plan  # noqa: E402
+from p2m.generator import ConfigError, make_plan, tunable_params  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_coder, describe_model, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -317,7 +318,8 @@ class Handler(BaseHTTPRequestHandler):
             try:   # o simulador imita os sinais do projeto aberto
                 plan = make_plan(req["project"], project_dir(req))
                 sim = dict(names=[s.name for s in plan.u + plan.y], ts=plan.ts,
-                           label=plan.label, nu=len(plan.u))
+                           label=plan.label, nu=len(plan.u),
+                           params=[(q["name"], q["value"]) for q in tunable_params(plan)])
             except Exception:
                 sim = None
         try:
@@ -361,6 +363,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_reset_max(self, req):
         self._cmd("R")
+        return dict(ok=True)
+
+    def api_param(self, req):
+        """Muda um parametro na placa (fica na RAM: volta ao valor gravado ao resetar)."""
+        i = int(req["index"])
+        v = float(req["value"])
+        if not math.isfinite(v):
+            raise ConfigError("Valor invalido.")
+        self._cmd(f"P {i} {v:.9g}")
         return dict(ok=True)
 
     def api_scope_data(self, req):

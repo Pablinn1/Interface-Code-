@@ -58,6 +58,7 @@ class SerialLink:
         self.armed = False
         self.error = None
         self.legacy = False
+        self.params = None        # [{name, value}] vindos de #PARAM
 
     # ------------------------------------------------------------ conexao
     def connect(self, port: str, sim: dict | None = None):
@@ -160,6 +161,14 @@ class SerialLink:
             names = f[7].split(",") if f[7] else []
             self.info = dict(model=f[1], board=f[2], ts=float(f[3]), n=int(f[4]),
                              ch=int(f[5]), nu=int(f[6]), names=names)
+        elif f[0] == "#PARAM" and len(f) >= 4:
+            names = f[2].split(",") if f[2] else []
+            try:
+                vals = _floats(f[3]) if f[3] else []
+            except ValueError:
+                vals = []
+            self.params = [dict(name=n, value=vals[k] if k < len(vals) else None)
+                           for k, n in enumerate(names)]
         elif f[0] == "#STOP":
             self.stop_reason = f[1] if len(f) > 1 else "?"
         elif f[0] == "#END":
@@ -176,7 +185,7 @@ class SerialLink:
         return dict(connected=alive, port=self.port, error=self.error, info=self.info,
                     tele=self.tele, silent=silent, stop_reason=self.stop_reason,
                     log=list(self.log)[-8:], scope_seq=self.scope_seq, armed=self.armed,
-                    legacy=self.legacy)
+                    legacy=self.legacy, params=self.params)
 
 
 # ============================================================== simulador
@@ -186,7 +195,7 @@ class FakeBoard:
     Com projeto: usa os nomes de sinais e o periodo dele; entradas sao senos, cada saida
     imita 2*entrada limitada a 0..3.3 V (so para testar a tela)."""
 
-    def __init__(self, names=None, ts=1e-4, label="C-Script", nu=None):
+    def __init__(self, names=None, ts=1e-4, label="C-Script", nu=None, params=None):
         self.buf = bytearray()
         self.cv = threading.Condition()
         self.t0 = time.time()
@@ -199,6 +208,7 @@ class FakeBoard:
         self.calc_max = 0.0
         self.scope_req = None
         self.closed = False
+        self.params = [[str(n).replace(",", "_").replace("|", "_"), float(v)] for n, v in (params or [])]
         self._push(b"\n[p2m] Simulador em PC\n")
         self._info()
         threading.Thread(target=self._run, daemon=True).start()
@@ -218,6 +228,13 @@ class FakeBoard:
     def _info(self):
         self._push(f"#INFO|{self.label}|PC (simulador)|{self.ts:.6e}|{self.n}|{self.chn}|{self.nu}|"
                    f"{','.join(self.names)}\n".encode())
+        self._params()
+
+    def _params(self):
+        if self.params:
+            names = ",".join(n for n, _ in self.params)
+            vals = ",".join(f"{v:.5e}" for _, v in self.params)
+            self._push(f"#PARAM|{len(self.params)}|{names}|{vals}\n".encode())
 
     def _run(self):
         while not self.closed:
@@ -260,6 +277,14 @@ class FakeBoard:
                 self._info()
             elif p[0] == "R":
                 self.calc_max = 0.0
+            elif p[0] == "P" and len(p) >= 3:
+                try:
+                    i, v = int(p[1]), float(p[2])
+                except ValueError:
+                    continue
+                if 0 <= i < len(self.params) and math.isfinite(v):
+                    self.params[i][1] = v
+                self._params()
             elif p[0] == "S" and len(p) >= 6:
                 decim, ch, lvl, edge, pre = int(p[1]), int(p[2]), float(p[3]), int(p[4]), int(p[5])
                 self.pending = (max(decim, 1), ch, lvl, edge, max(0, min(pre, self.n - 1)) if ch >= 0 else 0)

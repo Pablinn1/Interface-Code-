@@ -24,6 +24,12 @@ extern float p2m_y[];
 extern float p2m_time;
 void p2m_model_start(void);   /* p2m_model.c (gerado): todos os blocos */
 void p2m_model_step(void);
+extern float * const p2m_param_ptr[];          /* p2m_model.c: parametros ajustaveis */
+extern const char * const p2m_param_names[];
+
+#ifndef P2M_TASK_PSC
+#define P2M_TASK_PSC 0u
+#endif
 
 /* ---------------------------------------------------------------- estado */
 static volatile uint32_t task_count;
@@ -107,7 +113,27 @@ static void uart_init(void)
     gpio_mode(P2M_UART_TX_PORT, P2M_UART_TX_PIN, 2u, P2M_UART_AF);
     gpio_mode(P2M_UART_RX_PORT, P2M_UART_RX_PIN, 2u, P2M_UART_AF);
     P2M_UART->BRR = P2M_UART_BRR;
-    P2M_UART->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+    P2M_UART->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
+    NVIC_SetPriority(P2M_UART_IRQn, 3);          /* abaixo da tarefa de tempo real */
+    NVIC_EnableIRQ(P2M_UART_IRQn);
+}
+
+/* bytes recebidos ficam aqui ate o laco principal ler (nada se perde enquanto
+ * a placa envia telemetria ou uma captura do osciloscopio) */
+#define RX_SIZE 128u
+static volatile uint8_t rx_buf[RX_SIZE];
+static volatile uint32_t rx_head, rx_tail;
+
+void P2M_UART_IRQHandler(void)
+{
+    uint32_t sr = P2M_UART->SR;
+    if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+        uint8_t c = (uint8_t)P2M_UART->DR;      /* ler DR tambem limpa o ORE */
+        if (sr & USART_SR_RXNE) {
+            uint32_t h = rx_head, n = (h + 1u) % RX_SIZE;
+            if (n != rx_tail) { rx_buf[h] = c; rx_head = n; }
+        }
+    }
 }
 
 static void uart_putc(char c)
@@ -262,7 +288,8 @@ static inline void task_step(void)
     uint32_t c0 = DWT->CYCCNT;
     p2m_model_step();
     uint32_t cyc = DWT->CYCCNT - c0;
-    p2m_time += P2M_TS;
+    static uint64_t steps;
+    p2m_time = (float)(++steps) * P2M_TS;
 
     if (!stopped) outputs_write();
 
@@ -363,7 +390,7 @@ static void task_timer_init(void)
 {
     tim_clock_enable(TIM2);
     TIM2->CR1 = 0;
-    TIM2->PSC = 0;
+    TIM2->PSC = P2M_TASK_PSC;
     TIM2->ARR = P2M_TASK_ARR;
     TIM2->CR2 = (2u << TIM_CR2_MMS_Pos);              /* TRGO = update */
     TIM2->EGR = TIM_EGR_UG;
@@ -388,10 +415,12 @@ static void start_all(void)
  *   #T|tarefas|calc_us|calc_max_us|ocup_max_%|estouros|parado|v0,v1,...
  *   #STOP|motivo
  *   #SCOPE|N|CH|dt|pre  + N*CH float32 (little endian) + "\n#END\n"
+ *   #PARAM|N|nome0,nome1,...|v0,v1,...             parametros ajustaveis
  * PC -> placa (uma letra + numeros, fim de linha '\n'):
- *   I  identificacao        R  zera os maximos
+ *   I  identificacao (+ #PARAM)     R  zera os maximos
  *   S decim canal nivel borda pre   arma uma captura (canal -1 = sem gatilho)
  *   F  forca o disparo      X  cancela a captura
+ *   P indice valor          muda um parametro ao vivo (responde #PARAM)
  */
 #define P2M_NUM_SIG (P2M_NUM_U + P2M_NUM_Y)
 #define P2M_TELE_SIG (P2M_NUM_SIG < 16 ? P2M_NUM_SIG : 16)
@@ -410,6 +439,17 @@ static void send_info(void)
         uart_puts(p2m_y_names[i]);
     }
     uart_putc('\n');
+}
+
+static void send_params(void)        /* #PARAM|N|nome0,nome1,...|v0,v1,... */
+{
+#if P2M_NUM_PARAM > 0
+    uart_puts("#PARAM|"); uart_putu(P2M_NUM_PARAM); uart_putc('|');
+    for (int i = 0; i < P2M_NUM_PARAM; i++) { if (i) uart_putc(','); uart_puts(p2m_param_names[i]); }
+    uart_putc('|');
+    for (int i = 0; i < P2M_NUM_PARAM; i++) { if (i) uart_putc(','); uart_putg(*p2m_param_ptr[i]); }
+    uart_putc('\n');
+#endif
 }
 
 static void telemetry(void)
@@ -454,7 +494,18 @@ static void command(char *s)
 {
     char *p = s + 1;
     switch (s[0]) {
-    case 'I': send_info(); break;
+    case 'I': send_info(); send_params(); break;
+    case 'P': {                                 /* P indice valor: muda um parametro */
+        char *e;
+        long i = strtol(p, &e, 10);
+        if (e == p) break;
+        p = e;
+        float v = strtof(p, &e);
+        if (e == p || v != v || v - v != 0.0f) break;          /* sem numero, nan ou inf */
+        if (i >= 0 && i < (long)P2M_NUM_PARAM) *p2m_param_ptr[i] = v;
+        send_params();
+        break;
+    }
     case 'R': calc_cyc_max = 0; occ_cnt_max = 0; break;
     case 'F': scope_force = 1; break;
     case 'X': scope_state = SC_IDLE; break;
@@ -486,15 +537,15 @@ static void uart_poll_rx(void)
 {
     static char line[64];
     static uint32_t len;
-    uint32_t sr = P2M_UART->SR;
-    if (!(sr & (USART_SR_RXNE | USART_SR_ORE))) return;
-    char c = (char)P2M_UART->DR;                /* ler DR tambem limpa o ORE */
-    if (!(sr & USART_SR_RXNE)) return;
-    if (c == '\n' || c == '\r') {
-        if (len) { line[len] = 0; command(line); }
-        len = 0;
-    } else if (len < sizeof(line) - 1u) {
-        line[len++] = c;
+    while (rx_tail != rx_head) {
+        char c = (char)rx_buf[rx_tail];
+        rx_tail = (rx_tail + 1u) % RX_SIZE;
+        if (c == '\n' || c == '\r') {
+            if (len) { line[len] = 0; command(line); }
+            len = 0;
+        } else if (len < sizeof(line) - 1u) {
+            line[len++] = c;
+        }
     }
 }
 
@@ -508,6 +559,7 @@ int main(void)
 #endif
     uart_puts("\n[p2m] " P2M_MODEL_NAME " em " P2M_BOARD_NAME "\n");
     send_info();
+    send_params();
 
     inputs_init();
     outputs_init();
@@ -515,19 +567,22 @@ int main(void)
     p2m_model_start();
     if (!stopped) start_all();
 
-    uint32_t t_last = DWT->CYCCNT, ticks = 0;
+    uint32_t t_last = DWT->CYCCNT, t_led = t_last;
     for (;;) {
         uart_poll_rx();
         if (scope_state == SC_DONE) scope_send();
         if (DWT->CYCCNT - t_last >= P2M_SYSCLK_HZ / 4u) {   /* 4 vezes por segundo */
             t_last = DWT->CYCCNT;
             telemetry();
-#if P2M_HAS_LED
-            if (++ticks % 2u == 0u)
-                P2M_LED_PORT->ODR ^= 1u << P2M_LED_PIN;     /* pisca = vivo */
-#else
-            (void)ticks;
-#endif
         }
+#if P2M_HAS_LED
+        /* LED: pisca devagar (1 Hz) = rodando; pisca rapido (4 Hz) = parado por falha */
+        if (DWT->CYCCNT - t_led >= (stopped ? P2M_SYSCLK_HZ / 8u : P2M_SYSCLK_HZ / 2u)) {
+            t_led = DWT->CYCCNT;
+            P2M_LED_PORT->ODR ^= 1u << P2M_LED_PIN;
+        }
+#else
+        (void)t_led;
+#endif
     }
 }

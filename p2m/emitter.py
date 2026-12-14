@@ -4,7 +4,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from .generator import ROOT, Block, Plan, _port_pin
+from .generator import ROOT, Block, Plan, _port_pin, tunable_params
 
 
 def _cfloat(v: float) -> str:
@@ -85,6 +85,7 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_NUM_AIN {len(plan.ain)}", f"#define P2M_NUM_DIN {len(plan.din)}",
         f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
         f"#define P2M_NUM_DOUT {len(plan.dout)}",
+        f"#define P2M_NUM_PARAM {len(tunable_params(plan))}   /* ajustaveis pelo painel */",
         f"#define P2M_SCOPE_CH {scope_ch}u   /* canais do osciloscopio: u... depois y... */",
         f"#define P2M_SCOPE_N {scope_n}u    /* amostras por captura */",
         f"#define P2M_ADC_VREF {_cfloat(b['adc_vref'])}",
@@ -99,7 +100,11 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_UART_RX_PORT {rx_p}", f"#define P2M_UART_RX_PIN {rx_n}u",
         f"#define P2M_UART_AF {uart.get('af', 0)}u",
         f"#define P2M_UART_BRR {round(uclk / uart['baud'])}u",
+        f"#define P2M_UART_IRQn {uart['usart']}_IRQn",
+        f"#define P2M_UART_IRQHandler {uart['usart']}_IRQHandler",
     ]
+    if plan.task_psc:
+        lines.append(f"#define P2M_TASK_PSC {plan.task_psc}u   /* timer da tarefa de 16 bits */")
     if plan.led:
         lp, ln = _port_pin(plan.led)
         lines += ["#define P2M_HAS_LED 1", f"#define P2M_LED_PORT {lp}", f"#define P2M_LED_PIN {ln}u"]
@@ -190,9 +195,10 @@ def _emit_cscript(plan: Plan, b: Block, out: Path):
            f"static P2M_UNUSED const int cs_out_off[] = {{{', '.join(map(str, offs(wout)))}}};",
            f"static P2M_UNUSED const int cs_out_w[] = {{{', '.join(map(str, wout))}}};"]
     for j, vals in enumerate(b.params):
-        src.append(f"static P2M_UNUSED const float cs_param{j}[] = {{{', '.join(_cfloat(v) for v in vals)}}};")
+        # em RAM e global: o painel pode mudar o valor com a placa rodando
+        src.append(f"float p2m_cs{k}_p{j}[] = {{{', '.join(_cfloat(v) for v in vals)}}};")
     src.append("static P2M_UNUSED const float * const cs_param[] = {" +
-               (", ".join(f"cs_param{j}" for j in range(len(b.params))) or "0") + "};")
+               (", ".join(f"p2m_cs{k}_p{j}" for j in range(len(b.params))) or "0") + "};")
     src.append("static P2M_UNUSED const int cs_param_n[] = {" +
                (", ".join(str(len(v)) for v in b.params) or "0") + "};")
     src.append("")
@@ -270,4 +276,16 @@ def _emit_model(plan: Plan, out: Path):
         term.append(f"    p2m_cs{b.cs_index}_terminate();" if b.kind == "cscript"
                     else f"    {b.coder.base}_terminate();")
     src += ["void p2m_model_terminate(void)", "{", *term, "}", ""]
+
+    params = tunable_params(plan)
+    for b in plan.blocks:
+        if b.kind == "cscript":
+            for j in range(len(b.params)):
+                src.append(f"extern float p2m_cs{b.cs_index}_p{j}[];")
+    src.append("/* parametros que o painel pode mudar ao vivo (comando P) */")
+    src.append("float * const p2m_param_ptr[] = {" +
+               (", ".join(p["ref"] for p in params) or "0") + "};")
+    src.append("const char * const p2m_param_names[] = {" +
+               (", ".join(_cstr(p["name"]) for p in params) or '""') + "};")
+    src.append("")
     (out / "p2m_model.c").write_text("\n".join(src), encoding="utf-8")

@@ -96,7 +96,38 @@ function renderLive() {
   renderScopeControls();
   renderScopeState();
   renderScopeStats();
+  renderParams();
   $("#liveLog").textContent = (st.log || []).join("\n") || "(nenhuma)";
+}
+
+/* ------------------------------------------------- parametros ao vivo */
+function renderParams() {
+  const ps = L.st.params || [];
+  $("#paramBox").style.display = ps.length ? "" : "none";
+  if (!ps.length) return;
+  const key = ps.map(p => p.name).join(",");
+  const tb = $("#paramTable");
+  if (tb.dataset.key !== key) {              /* so recria quando muda a lista (mantem o que foi digitado) */
+    tb.dataset.key = key;
+    tb.innerHTML = "<tr><th>Parâmetro</th><th>Valor na placa</th><th>Novo valor</th><th></th></tr>" +
+      ps.map((p, i) => `<tr><td><code>${esc(p.name)}</code></td><td class="pv" data-i="${i}"></td>` +
+        `<td><input type="number" step="any" class="pin" data-i="${i}" style="width:120px"></td>` +
+        `<td><button class="pset" data-i="${i}">Aplicar</button></td></tr>`).join("");
+  }
+  ps.forEach((p, i) => {
+    const td = tb.querySelector(`.pv[data-i="${i}"]`);
+    if (td) td.textContent = p.value === null ? "—" : fmtV(p.value);
+  });
+}
+
+async function applyParam(i) {
+  const inp = $("#paramTable").querySelector(`.pin[data-i="${i}"]`);
+  if (!inp || inp.value === "" || !isFinite(Number(inp.value))) { toast("Digite um número."); return; }
+  const v = Number(inp.value);
+  const r = await api("param", { index: i, value: v });
+  if (r.error) { toast(r.error.message); return; }
+  inp.value = "";
+  toast(`${L.st.params[i].name} = ${fmtV(v)} enviado à placa`);
 }
 
 function renderStats() {
@@ -334,6 +365,8 @@ function bindLive() {
   };
   $("#scForce").onclick = () => api("scope_force");
   $("#scCsv").onclick = exportCsv;
+  $("#paramTable").addEventListener("click", e => { if (e.target.classList.contains("pset")) applyParam(+e.target.dataset.i); });
+  $("#paramTable").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("pin")) applyParam(+e.target.dataset.i); });
   /* mudar janela/gatilho com captura em andamento: rearma com os novos ajustes */
   for (const id of ["#scWin", "#scTrig", "#scLevel", "#scEdge"])
     $(id).addEventListener("change", () => { drawScope(); if (L.running) armScope(); });

@@ -65,6 +65,7 @@ class Plan:
     order: list = field(default_factory=list)    # indices dos blocos na ordem de execucao
     warnings: list = field(default_factory=list)
     led: str | None = None
+    task_psc: int = 0              # prescaler do timer da tarefa (timer de 16 bits)
 
 
 # ---------------------------------------------------------------- carga
@@ -97,11 +98,23 @@ def pick_cscript(model: Path, wanted: str | None) -> CScript:
 
 # ------------------------------------------------------------- utilidades
 
+# portas de GPIO que o firmware de cada familia liga (clock)
+_GPIO_PORTS = {"stm32f4": "ABCH", "stm32f1": "ABC"}
+
+
 def _pin_name(board: dict, pin: str) -> str:
-    pin = str(pin).strip().upper()
-    pin = board.get("connectors", {}).get(pin, pin)
-    if not re.fullmatch(r"P[A-H]\d{1,2}", pin):
-        raise ConfigError(f"Pino '{pin}' invalido. Use nomes como PA0 ou A0/D7.")
+    raw = str(pin).strip().upper()
+    conn = board.get("connectors", {})
+    pin = conn.get(raw, raw)
+    ex = next(iter(conn), "A0")
+    if not re.fullmatch(r"P[A-H]\d{1,2}", pin) or int(pin[2:]) > 15:
+        raise ConfigError(f"Pino '{raw}' invalido. Use nomes como PA0 ou {ex}.")
+    ports = board.get("gpio_ports") or _GPIO_PORTS.get(board.get("family", "stm32f4"), "ABCH")
+    if pin[1] not in ports:
+        raise ConfigError(f"Pino '{raw}': a porta GPIO{pin[1]} nao e usada nesta placa "
+                          f"(portas: {', '.join('P' + x for x in ports)}).")
+    if board.get("pins_listed_only") and pin not in conn.values():
+        raise ConfigError(f"Pino '{raw}' nao existe nos conectores de {board['name']}.")
     return pin
 
 
@@ -275,6 +288,16 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         raise ConfigError(f"O periodo {ts:g}s nao e exato com o clock de {clk/1e6:g} MHz "
                           f"({counts:.3f} contagens). Escolha um periodo multiplo de "
                           f"{1/clk*1e9:.3f} ns e maior que {51/clk*1e6:.2f} us.")
+    task_psc = 0
+    top = 2 ** board.get("task_timer_bits", 32)
+    if arr + 1 > top:          # timer de 16 bits: divide o clock (prescaler) sem perder exatidao
+        n = arr + 1
+        div = next((d for d in range(2, 65537) if n % d == 0 and n // d <= top), None)
+        if div is None:
+            raise ConfigError(f"O periodo {ts:g}s e longo demais para o timer de "
+                              f"{board.get('task_timer_bits')} bits desta placa. Use um periodo menor "
+                              "ou um valor 'redondo' (ex.: 1 ms, 2 ms, 5 ms).")
+        task_psc, arr = div - 1, n // div - 1
 
     # ---- sinais globais
     single = len(blocks) == 1
@@ -287,6 +310,7 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         for nm, t, i in b.outs:
             y.append(Signal(len(y), nm if single else f"{b.name}.{nm}", b, nm, t, i))
     plan = Plan(board, blocks, ts, arr, u, y, label=project_label(blocks), warnings=warnings)
+    plan.task_psc = task_psc
 
     # ---- entradas: pino ou saida de outro bloco
     used: dict[str, str] = {}
@@ -321,7 +345,11 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
                                  scale=float(e.get("escala", 1.0)),
                                  offset=float(e.get("offset", 0.0))))
         elif fn == "digital":
-            pull = {"nenhum": 0, "pull-up": 1, "pull-down": 2}[e.get("resistor", "nenhum")]
+            pulls = {"nenhum": 0, "pull-up": 1, "pull-down": 2}
+            res = e.get("resistor") or "nenhum"
+            if res not in pulls:
+                raise ConfigError(f"{who}: resistor '{res}' desconhecido. Use nenhum, pull-up ou pull-down.")
+            pull = pulls[res]
             plan.din.append(dict(pin=pin, sig=s, invert=int(bool(e.get("invertido"))), pull=pull))
         else:
             raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use analogica, digital ou bloco).")
@@ -345,16 +373,32 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             info = board["pwm_out"][pin]
             if info["timer"] == board["task_timer"]:
                 raise ConfigError(f"{who}: {info['timer']} e usado para o relogio da tarefa.")
-            freq = float(o.get("freq_pwm", 20000))
+            try:
+                freq = float(o.get("freq_pwm", 20000))
+            except (TypeError, ValueError):
+                freq = 0.0
+            if not freq > 0:
+                raise ConfigError(f"{who}: frequencia do PWM invalida ({o.get('freq_pwm')}).")
             center = o.get("portadora", "triangular" if fn == "pwm" else "dente") == "triangular"
             div = 2 if center else 1
             parr = round(clk / freq / div) - (0 if center else 1)
+            fmin = clk / div / 65536
+            if parr > 65535:
+                raise ConfigError(f"{who}: {freq:g} Hz e baixo demais para o timer de 16 bits "
+                                  f"(minimo {fmin:.0f} Hz com portadora "
+                                  f"{'triangular' if center else 'dente'}).")
+            if parr < 20:
+                raise ConfigError(f"{who}: {freq:g} Hz e alto demais: o duty ficaria com menos de "
+                                  f"20 degraus (maximo ~{clk / div / 20 / 1e3:.0f} kHz).")
             prev = plan.pwmtim.get(info["timer"])
             if prev and (prev["arr"], prev["center"]) != (parr, center):
                 raise ConfigError(f"{who}: {info['timer']} ja foi configurado com outra "
                                   "frequencia/portadora por outra saida do mesmo timer.")
             plan.pwmtim[info["timer"]] = dict(arr=parr, center=center)
             lo, hi = o.get("faixa", [0.0, board["adc_vref"] if fn == "analogica" else 1.0])
+            if float(lo) == float(hi):
+                raise ConfigError(f"{who}: a faixa vai de {lo} a {hi}; os dois valores precisam ser "
+                                  "diferentes (o primeiro vira 0 % e o segundo 100 %).")
             plan.pwm.append(dict(pin=pin, sig=s, timer=info["timer"], ch=info["ch"],
                                  af=info["af"], lo=float(lo), hi=float(hi), fn=fn, freq=freq))
         elif fn == "digital":
@@ -370,6 +414,52 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
     led = board.get("led")
     plan.led = led if led and led not in used else None
     return plan
+
+
+MAX_PARAMS = 32
+
+
+def tunable_params(plan: Plan) -> list[dict]:
+    """Parametros que o painel pode mudar com a placa rodando.
+
+    C-Script: cada elemento dos 'Parameters' do bloco. PLECS Coder: os campos float
+    de <base>_P (parametros nao inline, ex.: o valor de um Constant).
+    Cada item: name (como aparece no painel), ref (expressao C do endereco), value.
+    """
+    out: list[dict] = []
+    clean = lambda s: re.sub(r"[|,=;\s]+", "_", s).strip("_") or "p"
+    for b in plan.blocks:
+        if b.kind == "cscript":
+            exprs = param_exprs(b.cs)
+            for j, vals in enumerate(b.params):
+                raw = exprs[j] if j < len(exprs) else ""
+                label = raw if re.fullmatch(r"[A-Za-z_]\w*", raw) else f"p{j + 1}"
+                for i, v in enumerate(vals):
+                    nm = label if len(vals) == 1 else f"{label}[{i}]"
+                    out.append(dict(name=clean(f"{b.name}.{nm}"), ref=f"&p2m_cs{b.cs_index}_p{j}[{i}]"
+                                    if b.cs_index >= 0 else None, value=float(v), block=b.name,
+                                    kind="cscript", cs=b, j=j))
+        elif b.coder:
+            init = _coder_param_values(b.coder)
+            for k, prm in enumerate(b.coder.params):
+                if prm.ctype != "float":
+                    continue
+                out.append(dict(name=clean(f"{b.name}.{prm.name}"), ref=f"&{b.coder.base}_P.{prm.cexpr}",
+                                value=init[k] if k < len(init) else 0.0, block=b.name, kind="coder"))
+    return out[:MAX_PARAMS]
+
+
+def _coder_param_values(m: CoderModel) -> list[float]:
+    """Valores iniciais de <base>_P lidos do .c gerado (so para o simulador e a tela)."""
+    for c in m.c_files:
+        txt = c.read_text(encoding="utf-8", errors="replace")
+        g = re.search(re.escape(m.base) + r"_Parameters\s+" + re.escape(m.base) + r"_P\s*=\s*\{(.*?)\};",
+                      txt, re.S)
+        if g:
+            body = re.sub(r"/\*.*?\*/", " ", g.group(1), flags=re.S)
+            nums = re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", body)
+            return [float(x) for x in nums]
+    return []
 
 
 def _exec_order(plan: Plan) -> list[int]:

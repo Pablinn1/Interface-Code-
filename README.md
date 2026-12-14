@@ -37,6 +37,12 @@ janela com três passos:
    pré-disparo e janela de 50 µs·500 até 50 s; a tela mostra o gráfico, média,
    mínimo, máximo, pico a pico e RMS, e exporta CSV. A porta "Simulador" testa a
    tela sem placa (imita os sinais do projeto aberto).
+   **Parâmetros ao vivo**: muda valores com a placa rodando, sem recompilar
+   (ex.: Vref, Kp). Valem os `Parameters` dos C-Scripts e, no Coder, os
+   parâmetros que não foram embutidos no código (no PLECS, deixe o parâmetro
+   ajustável / sem *inline*; ex.: o valor de um bloco Constant). O valor fica na
+   RAM: ao resetar a placa volta o valor gravado. Parâmetro que o código só usa na
+   partida (Start do C-Script, `initialize` do Coder) não muda ao vivo.
 
 ### Como gerar o código do PLECS Coder
 
@@ -155,7 +161,11 @@ TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas ana
 - **Telemetria e osciloscópio**: porta COM virtual do ST-LINK, 115200 baud (protocolo
   descrito em `families/stm32f4/p2m_main.c`). Exemplo de linha de telemetria (4 por segundo):
   `#T|125000|4.00000e-1|5.20000e-1|9.00000e0|0|0|1.23400e0,2.46800e0`
-- O LED da placa pisca (se não estiver em uso) para mostrar que o firmware está vivo.
+- O LED da placa (se não estiver em uso) mostra o estado: **pisca devagar (1 Hz)** =
+  rodando; **pisca rápido (4 Hz)** = saídas desligadas por falha (o motivo aparece
+  no painel). Na Blue Pill, piscando muito rápido logo ao ligar = o cristal não partiu.
+- Recepção serial por interrupção: comandos do painel não se perdem enquanto a
+  placa envia telemetria ou uma captura.
 
 ## Macros do C-Script suportadas
 

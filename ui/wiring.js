@@ -275,12 +275,17 @@ function applyIo(proj) {
     Object.assign(c, { funcao: e.funcao || "analogica", pino: pinIn(e.pino), origem: e.origem || "",
       escala: e.escala ?? 1, offset: e.offset ?? 0, invertido: !!e.invertido, resistor: e.resistor || "nenhum" });
   }
+  const seen = {}, dropped = [];
   for (const o of proj.saidas || []) {
     const c = S.outCfg[o.sinal]; if (!c) continue;
+    /* a tela guarda um pino por saida; um segundo pino do mesmo sinal seria perdido ao salvar */
+    if (seen[o.sinal]) { dropped.push(`${o.sinal} → ${o.pino}`); continue; }
+    seen[o.sinal] = true;
     const f = o.faixa || ["", ""];
     Object.assign(c, { funcao: o.funcao || "pwm", pino: pinIn(o.pino), lo: f[0], hi: f[1],
       freq: o.freq_pwm ?? 20000, portadora: o.portadora || "", limiar: o.limiar ?? 0.5 });
   }
+  S.ioDropped = dropped;
   S.ts = proj.periodo || null;
   S.opts = { float: proj.forcar_float !== false, stop: proj.parar_se_estourar !== false, out: proj.saida || "" };
 }
