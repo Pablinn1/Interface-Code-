@@ -51,7 +51,7 @@ def _run(cmd, cwd=None):
 def _friendly_compile_error(log: str) -> str:
     """Traduz erros do gcc que apontam para o codigo do C-Script (#line)."""
     msgs, lines = [], log.splitlines()
-    loc_re = re.compile(r'C-Script \[(\w+)\]:(\d+)')
+    loc_re = re.compile(r'C-Script (.*?) \[(\w+)\]:(\d+)')
     for k, ln in enumerate(lines):
         m = re.search(r'(?:fatal )?error: (.*)', ln)
         if not m:
@@ -63,7 +63,8 @@ def _friendly_compile_error(log: str) -> str:
             loc = loc_re.search(lines[j]) if "note:" in lines[j] else None
             j += 1
         if loc:
-            msgs.append(f"  - secao {loc.group(1)}, linha {loc.group(2)}: {m.group(1)}")
+            msgs.append(f"  - C-Script {loc.group(1)}, secao {loc.group(2)}, linha {loc.group(3)}: "
+                        f"{m.group(1)}")
     if msgs:
         return "Erro no codigo do C-Script:\n" + "\n".join(msgs)
     return ""
@@ -87,18 +88,24 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
     cflags = arch + ["-O2", "-g", "-std=gnu11", "-Wall", "-ffunction-sections",
                      "-fdata-sections", f"-D{board['cmsis_device']}",
                      f"-I{out}", f"-I{dev / 'Include'}", f"-I{cube / 'Drivers/CMSIS/Include'}"]
-    sources = sorted(out.glob("*.c")) + [system_c, startup]
+    blk_dirs = sorted(d for d in out.glob("blk_*") if d.is_dir())   # codigo do PLECS Coder
+    cflags += [f"-I{d}" for d in blk_dirs]
+    sources = sorted(out.glob("*.c")) + [c for d in blk_dirs for c in sorted(d.glob("*.c"))] \
+        + [system_c, startup]
     objs, log_all = [], ""
     for src in sources:
-        obj = objdir / (Path(src).stem + ".o")
+        src = Path(src)
+        sub = src.parent.name + "__" if src.parent.name.startswith("blk_") else ""
+        obj = objdir / (sub + src.stem + ".o")
         extra = ["-fsingle-precision-constant", "-Wdouble-promotion"] \
-            if Path(src).name == "cscript_user.c" else []
+            if src.name.startswith("cscript_") else []
         rc, log = _run([tools["gcc"], *cflags, *extra, "-c", src, "-o", obj])
         log_all += log
         if rc:
             (out / "build_log.txt").write_text(log_all, encoding="utf-8")
             friendly = _friendly_compile_error(log)
-            raise ConfigError((friendly or f"Falha ao compilar {Path(src).name}:") +
+            where = f" (codigo do PLECS Coder, {src.parent.name[4:]})" if sub else ""
+            raise ConfigError((friendly or f"Falha ao compilar {src.name}{where}:") +
                               f"\n\nDetalhes tecnicos:\n{log.strip()[:3000]}")
         objs.append(obj)
 
@@ -117,8 +124,8 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
     if nums:
         text, data, bss = map(int, nums[0])
         flash, ram = text + data, data + bss
-    warnings = [l for l in log_all.splitlines() if "warning" in l and "cscript_user" in l
-                or "C-Script [" in l and "warning" in l]
+    warnings = [l for l in log_all.splitlines() if "warning" in l and
+                ("cscript_" in l or "C-Script " in l)]
     return dict(elf=elf, flash=flash, ram=ram, warnings=warnings)
 
 

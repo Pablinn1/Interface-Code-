@@ -1,4 +1,4 @@
-/* plecs2mcu - interface: estado, passo 1 (modelo), projeto e passo 3 (gravar) */
+/* plecs2mcu - interface: estado, passo 1 (blocos), projeto e passo 3 (gravar) */
 "use strict";
 
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
@@ -6,8 +6,8 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
 const S = {
-  boards: [], board: null, model: null, cs: null, projectPath: null, dirty: false, step: 1,
-  inCfg: {}, outCfg: {}, params: {}, ts: null,
+  boards: [], board: null, blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, step: 1,
+  inCfg: {}, outCfg: {}, ts: null,
   opts: { float: true, stop: true, out: "" },
   valid: null, validErr: null, job: null, codeTab: null,
 };
@@ -47,8 +47,8 @@ function go(n) {
 
 function updateSteps() {
   const st = {
-    1: S.cs ? (S.cs.problems.length ? "bad" : "done") : "",
-    2: S.valid ? "done" : (S.validErr && S.cs ? "bad" : ""),
+    1: S.blocks.length ? (S.blocks.some(b => b.problems.length) ? "bad" : "done") : "",
+    2: S.valid ? "done" : (S.validErr && S.blocks.length ? "bad" : ""),
     3: S.job && S.job.state === "ok" ? "done" : (S.job && S.job.state === "erro" ? "bad" : ""),
     4: L.st && L.st.connected && L.st.info ? "done" : "",
   };
@@ -57,94 +57,159 @@ function updateSteps() {
     b.className = "step" + (n === S.step ? " active" : "") + (st[n] ? " " + st[n] : "");
   });
   const name = S.projectPath ? S.projectPath.split(/[\\/]/).pop() : "Projeto novo";
-  $("#projName").textContent = name + (S.dirty ? " •" : "") + (S.cs ? `  —  ${S.cs.path}` : "");
+  $("#projName").textContent = name + (S.dirty ? " •" : "") + (S.blocks.length ? `  —  ${S.blocks.map(b => b.name).join(" + ")}` : "");
   $("#stepsFoot").innerHTML = S.board ? `${esc(S.board.name)}<br>${esc(S.board.mcu)}, ${S.board.mhz} MHz` : "";
 }
 
 function markDirty() { S.dirty = true; updateSteps(); }
 
-/* --------------------------------------------------------------- passo 1 */
-async function loadModel(path, quiet) {
-  path = (path || "").trim().replace(/^"|"$/g, "");
-  if (!path) { $("#modelMsg").innerHTML = msgBox("err", "Informe o caminho do arquivo .plecs."); return false; }
-  $("#modelMsg").innerHTML = msgBox("info", "Lendo o modelo…");
-  const r = await api("model", { path });
-  if (r.error) {
-    $("#modelMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details);
-    S.model = null; S.cs = null; renderModel(); return false;
-  }
-  S.model = r;
-  $("#modelPath").value = r.path;
-  $("#modelMsg").innerHTML = quiet ? "" : msgBox("ok", `Encontrei ${r.cscripts.length} bloco${r.cscripts.length > 1 ? "s" : ""} C-Script em <b>${esc(r.name)}</b>.` +
-    (r.cscripts.length > 1 ? " Escolha qual vai para a placa." : ""));
-  const ok = r.cscripts.filter(c => !c.problems.length);
-  if (!quiet) { S.cs = null; if (r.cscripts.length === 1) selectCs(0, true); }
-  renderModel();
+/* ---------------------------------------------------------- passo 1: blocos */
+function uniqueName(base) {
+  let n = base || "bloco", k = 2;
+  while (S.blocks.some(b => b.name === n)) n = `${base} ${k++}`;
+  return n;
+}
+
+/* le a descricao de blocos no servidor (codigo, entradas, saidas, problemas) */
+async function describeBlocks(specs) {
+  const r = await api("blocks", { blocos: specs, project_path: S.projectPath });
+  if (r.error) { toast(r.error.message); return null; }
+  return r.blocks.map((b, i) => Object.assign(b, { paramVals: Object.assign({}, specs[i].parametros || b.params_user || {}) }));
+}
+
+async function addBlock(spec) {
+  const r = await describeBlocks([spec]);
+  if (!r) return false;
+  const b = r[0];
+  b.name = uniqueName(b.name);
+  S.blocks.push(b);
+  S.sel = S.blocks.length - 1; S.codeTab = null;
+  syncCfg(); markDirty();
+  renderBlocks(); renderWiring(); scheduleValidate();
   return true;
 }
 
-function selectCs(i, keep) {
-  const cs = S.model.cscripts[i];
-  if (S.cs && S.cs.path === cs.path) return;
-  S.cs = cs;
-  const inC = {}, outC = {};
-  for (const s of cs.inputs) inC[s.name] = (keep && S.inCfg[s.name]) || defIn();
-  for (const s of cs.outputs) outC[s.name] = (keep && S.outCfg[s.name]) || defOut();
-  S.inCfg = inC; S.outCfg = outC; S.params = {}; S.ts = null;
-  S.codeTab = null;
-  markDirty();
-  renderModel(); renderWiring(); scheduleValidate();
+function removeBlock(i) {
+  const b = S.blocks[i];
+  if (!confirm(`Remover o bloco ${b.name}? As ligações dele serão perdidas.`)) return;
+  S.blocks.splice(i, 1);
+  S.sel = Math.min(S.sel, S.blocks.length - 1);
+  syncCfg(); markDirty();
+  renderBlocks(); renderWiring(); scheduleValidate();
 }
 
-function renderModel() {
-  const m = S.model;
-  if (!m) { $("#csList").innerHTML = ""; $("#csDetail").innerHTML = ""; updateSteps(); return; }
-  $("#csList").innerHTML = m.cscripts.map((c, i) => {
-    const sel = S.cs && S.cs.path === c.path ? " sel" : "";
-    const chips = [
-      `<span class="chip in">${c.inputs.length} entrada${c.inputs.length === 1 ? "" : "s"}</span>`,
-      `<span class="chip out">${c.outputs.length} saída${c.outputs.length === 1 ? "" : "s"}</span>`,
-      c.ts ? `<span class="chip">${fmt(c.ts * 1e6)} µs · ${fmt(1 / c.ts / 1e3)} kHz</span>` : "",
-      c.disc_states ? `<span class="chip">${c.disc_states} estados</span>` : "",
-      `<span class="chip">${c.code_lines} linhas</span>`,
-      ...c.problems.map(p => `<span class="chip bad">${esc(p)}</span>`),
-    ].join("");
-    return `<button class="card${sel}" data-cs="${i}"><h3>${esc(c.name)}</h3><div class="path">${esc(c.path)}</div><div class="chips">${chips}</div></button>`;
+async function reloadBlock(i) {
+  const old = S.blocks[i];
+  const r = await describeBlocks([Object.assign({ nome: old.name, parametros: old.paramVals }, old.spec)]);
+  if (!r) return;
+  S.blocks[i] = Object.assign(r[0], { name: old.name });
+  syncCfg(); renderBlocks(); renderWiring(); scheduleValidate();
+  toast(`Bloco ${old.name} lido de novo`);
+}
+
+async function loadModel(path) {
+  path = (path || "").trim().replace(/^"|"$/g, "");
+  if (!path) { $("#modelMsg").innerHTML = msgBox("err", "Informe o caminho do arquivo .plecs."); return; }
+  $("#modelMsg").innerHTML = msgBox("info", "Lendo o modelo…");
+  const r = await api("model", { path });
+  if (r.error) { S.pick = null; $("#modelMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderPick(); return; }
+  S.pick = r;
+  $("#modelPath").value = r.path;
+  $("#modelMsg").innerHTML = "";
+  renderPick();
+}
+
+function renderPick() {
+  const m = S.pick, box = $("#csPick");
+  if (!m) { box.innerHTML = ""; return; }
+  box.innerHTML = m.cscripts.map((c, i) => {
+    const added = S.blocks.some(b => b.kind === "cscript" && b.spec.modelo === m.path && b.spec.cscript === c.path);
+    const info = `${c.inputs.length} entrada(s), ${c.outputs.length} saída(s)` + (c.ts ? `, ${fmt(c.ts * 1e6)} µs` : "");
+    return `<div class="pick"><div><b>${esc(c.name)}</b> <span class="hint">${esc(c.path)} — ${info}</span>` +
+      (c.problems.length ? `<div class="hint" style="color:var(--err)">${esc(c.problems.join("; "))}</div>` : "") +
+      `</div><button data-pick="${i}"${added ? " disabled" : ""}>${added ? "Adicionado" : "Adicionar"}</button></div>`;
   }).join("");
-  renderCsDetail();
-  updateSteps();
+}
+
+async function addCoder() {
+  const path = $("#coderPath").value.trim().replace(/^"|"$/g, "");
+  if (!path) { $("#coderMsg").innerHTML = msgBox("err", "Informe a pasta gerada pelo PLECS Coder."); return; }
+  $("#coderMsg").innerHTML = msgBox("info", "Lendo o código gerado…");
+  const r = await api("coder", { path });
+  if (r.error) { $("#coderMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
+  if (S.blocks.some(b => b.kind === "coder" && b.info && b.info.base === r.base)) {
+    $("#coderMsg").innerHTML = msgBox("err", `Já existe um bloco com o código ${esc(r.base)}. Use "Ler de novo" no bloco para atualizar.`); return;
+  }
+  $("#coderMsg").innerHTML = "";
+  await addBlock({ tipo: "coder", pasta: r.folder });
 }
 
 const SECTION_NAMES = { Declarations: "Declarações", StartFcn: "Start", OutputFcn: "Output", UpdateFcn: "Update", TerminateFcn: "Terminate", DerivativeFcn: "Derivative" };
 
-function renderCsDetail() {
-  const c = S.cs, box = $("#csDetail");
-  if (!c) { box.innerHTML = ""; return; }
-  let h = "";
-  if (c.problems.length)
-    h += msgBox("err", "<b>Este C-Script ainda não pode ir para a placa:</b><ul>" + c.problems.map(p => `<li>${esc(p)}</li>`).join("") + "</ul>");
-  const secs = Object.keys(c.code);
-  if (!S.codeTab || !c.code[S.codeTab]) S.codeTab = c.code.OutputFcn ? "OutputFcn" : secs[0];
-  h += `<div class="panel"><b>Código do C-Script</b> <span class="hint">(só leitura — edite no PLECS)</span><div class="tabs" style="margin-top:8px">` +
-    secs.map(s => `<button data-tab="${s}" class="${s === S.codeTab ? "on" : ""}">${SECTION_NAMES[s] || s}</button>`).join("") +
-    `</div><pre class="code">${esc(c.code[S.codeTab] || "")}</pre></div>`;
-  if (c.params.length) {
-    h += `<div class="panel"><b>Parâmetros do bloco</b><table class="params">` + c.params.map((p, k) => {
+function renderBlocks() {
+  $("#blockList").innerHTML = S.blocks.map((b, i) => {
+    const chips = [
+      `<span class="chip ${b.kind === "coder" ? "kind-coder" : "kind-cs"}">${b.kind === "coder" ? "PLECS Coder" : "C-Script"}</span>`,
+      `<span class="chip in">${b.inputs.length} entrada${b.inputs.length === 1 ? "" : "s"}</span>`,
+      `<span class="chip out">${b.outputs.length} saída${b.outputs.length === 1 ? "" : "s"}</span>`,
+      b.ts ? `<span class="chip">${fmt(b.ts * 1e6)} µs · ${fmt(1 / b.ts / 1e3)} kHz</span>` : "",
+      ...b.problems.map(p => `<span class="chip bad">${esc(p)}</span>`),
+    ].join("");
+    return `<div class="card${i === S.sel ? " sel" : ""}" data-blk="${i}"><button class="rm" data-rm="${i}" title="Remover bloco">×</button>` +
+      `<h3>${esc(b.name)}</h3><div class="path">${esc(b.label || "")}</div><div class="chips">${chips}</div></div>`;
+  }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo.</div>`;
+  renderBlockDetail();
+  renderPick();
+  updateSteps();
+}
+
+function renderBlockDetail() {
+  const b = S.blocks[S.sel], box = $("#blockDetail");
+  if (!b) { box.innerHTML = ""; return; }
+  let h = `<div class="panel"><div class="row">` +
+    `<label class="field"><span>Nome do bloco</span><input id="blkName" value="${esc(b.name)}" spellcheck="false"></label>` +
+    `<button id="blkReload">Ler de novo</button>` +
+    `<span class="hint" style="align-self:center">${b.kind === "coder"
+      ? "Depois de gerar o código de novo no PLECS, clique em “Ler de novo”."
+      : "Mudou o C-Script no PLECS? Salve o .plecs e clique em “Ler de novo”."}</span></div>`;
+  if (b.problems.length)
+    h += msgBox("err", "<b>Este bloco ainda não pode ir para a placa:</b><ul>" + b.problems.map(p => `<li>${esc(p)}</li>`).join("") + "</ul>");
+  if (b.warnings && b.warnings.length) h += msgBox("warn", b.warnings.map(esc).join("<br>"));
+  if (b.kind === "coder" && b.info)
+    h += `<p class="hint">Pasta: <code>${esc(b.info.folder)}</code> · arquivos: ${esc(b.info.files.join(", "))} · ponto flutuante: ${esc(b.info.float_type)}</p>`;
+  const secs = Object.keys(b.code || {});
+  if (secs.length) {
+    if (!S.codeTab || !b.code[S.codeTab]) S.codeTab = b.code.OutputFcn ? "OutputFcn" : secs.find(s => s.endsWith(".c")) || secs[0];
+    h += `<div style="margin-top:10px"><b>Código</b> <span class="hint">(só leitura — edite no PLECS)</span><div class="tabs" style="margin-top:8px">` +
+      secs.map(s => `<button data-tab="${esc(s)}" class="${s === S.codeTab ? "on" : ""}">${esc(SECTION_NAMES[s] || s)}</button>`).join("") +
+      `</div><pre class="code">${esc(b.code[S.codeTab] || "")}</pre></div>`;
+  }
+  if (b.params && b.params.length) {
+    h += `<div style="margin-top:12px"><b>Parâmetros do bloco</b><table class="params">` + b.params.map((p, k) => {
       if (p.value) return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td>= ${esc(p.value.join(", "))}</td></tr>`;
-      const v = S.params[p.expr] ?? "";
+      const v = b.paramVals[p.expr] ?? "";
       return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="valor (ex.: 1e-3 ou [1 2 3])"></td>` +
         `<td class="hint">vem do workspace do PLECS: informe o número</td></tr>`;
     }).join("") + "</table></div>";
   }
-  h += `<div class="row actions"><button class="primary" id="goStep2">Próximo: ligações →</button></div>`;
-  box.innerHTML = h;
+  box.innerHTML = h + "</div>";
+}
+
+function renameBlock(newName) {
+  const b = S.blocks[S.sel];
+  newName = newName.trim().replace(/[|,]/g, " ");
+  if (!newName || newName === b.name) { renderBlockDetail(); return; }
+  if (S.blocks.some(x => x !== b && x.name === newName)) { toast("Já existe um bloco com esse nome."); renderBlockDetail(); return; }
+  renameKeys(b.name, newName);
+  b.name = newName;
+  markDirty(); renderBlocks(); renderWiring(); scheduleValidate();
 }
 
 /* -------------------------------------------------------------- projeto */
 function resetAll() {
-  Object.assign(S, { model: null, cs: null, projectPath: null, dirty: false, inCfg: {}, outCfg: {}, params: {}, ts: null,
+  Object.assign(S, { blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, inCfg: {}, outCfg: {}, ts: null,
     opts: { float: true, stop: true, out: "" }, valid: null, validErr: null, job: null });
-  $("#modelPath").value = ""; $("#modelMsg").innerHTML = ""; $("#jobBox").innerHTML = "";
+  $("#modelPath").value = ""; $("#modelMsg").innerHTML = ""; $("#coderMsg").innerHTML = ""; $("#jobBox").innerHTML = "";
 }
 
 async function setBoard(id) {
@@ -155,28 +220,28 @@ async function setBoard(id) {
 
 async function openProject(path) {
   const r = await api("open_project", { path });
-  if (r.error) { toast(r.error.message); return; }
+  if (r.error) { toast(r.error.message); $("#modelMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
   const p = r.project;
   resetAll();
   S.projectPath = r.path;
   await setBoard(p.placa || "nucleo_f401re");
-  if (!(await loadModel(p.modelo, true))) { go(1); updateSteps(); return; }
-  const i = S.model.cscripts.findIndex(c => c.path === p.cscript || c.name === p.cscript);
-  S.cs = null;
-  selectCs(i >= 0 ? i : 0);
+  const blocks = await describeBlocks(p.blocos || []);
+  if (!blocks) return;
+  S.blocks = blocks; S.sel = blocks.length ? 0 : -1;
   applyIo(p);
   S.dirty = false;
-  renderModel(); renderWiring(); await validate();
-  $("#modelMsg").innerHTML = "";
-  go(S.valid ? 3 : 2);
+  renderBlocks(); renderWiring(); await validate();
+  go(S.valid ? 3 : (S.blocks.some(b => b.problems.length) ? 1 : 2));
   toast("Projeto aberto");
 }
 
 async function saveProject(as) {
-  if (!S.cs) { toast("Escolha um C-Script antes de salvar."); return false; }
+  if (!S.blocks.length) { toast("Adicione um bloco antes de salvar."); return false; }
   let path = S.projectPath;
   if (as || !path) {
-    const sug = S.projectPath || (S.model ? S.model.path.replace(/\.plecs$/i, `_${S.board.id}.json`) : "");
+    const first = S.blocks[0].spec;
+    const base = first.modelo ? first.modelo.replace(/\.plecs$/i, "") : (first.pasta || "").replace(/_codegen[\\/]*$/i, "");
+    const sug = S.projectPath || (base ? `${base}_${S.board.id}.json` : "");
     const r = await api("browse", { kind: "save", initial: sug, name: sug.split(/[\\/]/).pop() });
     if (!r.path) return false;
     path = r.path;
@@ -196,11 +261,13 @@ function renderRunSummary() {
   $("#runArea").style.display = v ? "" : "none";
   if (!v) return;
   let h = `<div class="summary-grid">
-    <div class="stat"><div class="k">C-Script</div><div class="v" style="font-size:15px">${esc(v.cscript)}</div></div>
+    <div class="stat"><div class="k">Blocos (ordem)</div><div class="v" style="font-size:15px">${esc(v.order.join(" → "))}</div></div>
     <div class="stat"><div class="k">Placa</div><div class="v" style="font-size:15px">${esc(v.board)}</div></div>
     <div class="stat"><div class="k">Período</div><div class="v">${fmt(v.budget_us)} µs</div></div>
     <div class="stat"><div class="k">Frequência da tarefa</div><div class="v">${fmt(v.freq_khz)} kHz</div></div></div>`;
-  h += `<table class="sum">` + v.rows.map(r => r.dir === "in"
+  h += `<table class="sum">` + v.rows.map(r => r.dir === "link"
+    ? `<tr><td><code>${esc(r.src)}</code></td><td class="arrow">→</td><td><code>${esc(r.sig)}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
+    : r.dir === "in"
     ? `<tr><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="arrow">→</td><td><code>${r.sig}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
     : `<tr><td><code>${r.sig}</code></td><td class="arrow">→</td><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="hint">${esc(r.desc)}</td></tr>`).join("") + "</table>";
   if (v.warnings.length) h += msgBox("warn", "<b>Avisos:</b><ul>" + v.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>");
@@ -260,17 +327,33 @@ function bind() {
   };
   $("#btnLoadModel").onclick = () => loadModel($("#modelPath").value);
   $("#modelPath").addEventListener("keydown", e => { if (e.key === "Enter") loadModel(e.target.value); });
-  $("#csList").addEventListener("click", e => {
-    const c = e.target.closest(".card"); if (c) selectCs(+c.dataset.cs);
+  $("#csPick").addEventListener("click", e => {
+    const b = e.target.closest("[data-pick]"); if (!b || !S.pick) return;
+    const c = S.pick.cscripts[+b.dataset.pick];
+    addBlock({ tipo: "cscript", modelo: S.pick.path, cscript: c.path });
   });
-  $("#csDetail").addEventListener("click", e => {
+  $("#btnBrowseCoder").onclick = async () => {
+    const r = await api("browse", { kind: "folder", initial: $("#coderPath").value || $("#modelPath").value });
+    if (r.path) { $("#coderPath").value = r.path; addCoder(); }
+  };
+  $("#btnAddCoder").onclick = addCoder;
+  $("#coderPath").addEventListener("keydown", e => { if (e.key === "Enter") addCoder(); });
+  $("#goStep2").onclick = () => go(2);
+  $("#blockList").addEventListener("click", e => {
+    const rm = e.target.closest("[data-rm]");
+    if (rm) { removeBlock(+rm.dataset.rm); return; }
+    const c = e.target.closest("[data-blk]");
+    if (c) { S.sel = +c.dataset.blk; S.codeTab = null; renderBlocks(); }
+  });
+  $("#blockDetail").addEventListener("click", e => {
     const t = e.target.closest("[data-tab]");
-    if (t) { S.codeTab = t.dataset.tab; renderCsDetail(); }
-    if (e.target.id === "goStep2") go(2);
+    if (t) { S.codeTab = t.dataset.tab; renderBlockDetail(); }
+    if (e.target.id === "blkReload") reloadBlock(S.sel);
   });
-  $("#csDetail").addEventListener("change", e => {
+  $("#blockDetail").addEventListener("change", e => {
+    if (e.target.id === "blkName") { renameBlock(e.target.value); return; }
     if (!e.target.classList.contains("param")) return;
-    S.params[e.target.dataset.expr] = e.target.value.trim();
+    S.blocks[S.sel].paramVals[e.target.dataset.expr] = e.target.value.trim();
     e.target.classList.toggle("bad", !e.target.value.trim());
     markDirty(); scheduleValidate();
   });
@@ -297,7 +380,7 @@ function bind() {
   });
   $("#btnNew").onclick = () => {
     if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
-    resetAll(); renderModel(); renderWiring(); renderValidation(); go(1);
+    resetAll(); renderBlocks(); renderWiring(); renderValidation(); go(1);
   };
   $("#btnOpen").onclick = async () => {
     if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
@@ -321,8 +404,10 @@ async function init() {
   if (r.last_project) {
     $("#modelMsg").innerHTML = msgBox("info", `Último projeto: <button class="link" id="openLast">${esc(r.last_project)}</button>`);
     $("#openLast").onclick = () => openProject(r.last_project);
-  } else if (r.last_model) $("#modelPath").value = r.last_model;
-  renderWiring(); renderRunSummary(); go(1);
+  }
+  if (r.last_model) $("#modelPath").value = r.last_model;
+  if (r.last_coder) $("#coderPath").value = r.last_coder;
+  renderBlocks(); renderWiring(); renderRunSummary(); go(1);
   setInterval(() => api("ping"), 5000); api("ping");
 }
 

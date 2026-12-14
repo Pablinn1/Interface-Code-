@@ -1,7 +1,7 @@
 """plecs2mcu - leva um C-Script do PLECS para um microcontrolador.
 
 Uso:
-  python plecs2mcu.py listar  <modelo.plecs>       mostra os C-Scripts do modelo
+  python plecs2mcu.py listar  <modelo.plecs | pasta_codegen>   mostra os blocos
   python plecs2mcu.py gerar   <projeto.json>       gera o codigo
   python plecs2mcu.py compilar <projeto.json>      gera e compila
   python plecs2mcu.py gravar  <projeto.json>       gera, compila e grava na placa
@@ -21,6 +21,14 @@ from p2m import toolchain  # noqa: E402
 
 
 def cmd_listar(model: Path):
+    if model.is_dir() or model.name.endswith("_codegen"):
+        from p2m.coder_reader import read_coder_folder
+        m = read_coder_folder(model)
+        print(f"- PLECS Coder: {m.base}  periodo {m.ts}  ({m.float_type})")
+        print(f"    entradas {[p.name for p in m.inputs]}  saidas {[p.name for p in m.outputs]}")
+        for pr in m.problems:
+            print(f"    ATENCAO: {pr}")
+        return
     found = find_cscripts(model)
     if not found:
         print("Nenhum C-Script encontrado.")
@@ -37,10 +45,14 @@ def cmd_listar(model: Path):
 def cmd_projeto(path: Path, action: str):
     proj = json.loads(path.read_text(encoding="utf-8"))
     pdir = path.parent
-    plan, out, name = prepare(proj, pdir)
+    plan, out = prepare(proj, pdir)
 
     b = plan.board
-    print(f"C-Script : {plan.cs.path}")
+    for bl in plan.blocks:
+        kind = "C-Script" if bl.kind == "cscript" else "PLECS Coder"
+        print(f"Bloco    : {bl.name}  ({kind}: {bl.label})")
+    if len(plan.blocks) > 1:
+        print("Ordem    : " + " -> ".join(plan.blocks[k].name for k in plan.order))
     print(f"Placa    : {b['name']} ({b['sysclk_mhz']} MHz)")
     print(f"Periodo  : {plan.ts*1e6:g} us  ({1/plan.ts/1e3:g} kHz)")
     for a in plan.ain:
@@ -53,6 +65,8 @@ def cmd_projeto(path: Path, action: str):
               f"{p['freq']/1e3:g} kHz, faixa {p['lo']:g}..{p['hi']:g}")
     for d in plan.dout:
         print(f"  {d['sig'].name} -> {d['pin']:5s}   digital")
+    for dst, src in plan.links:
+        print(f"  {src.name} -> {dst.name}   (ligacao entre blocos)")
     for w in plan.warnings:
         print(f"Aviso: {w}")
     print(f"Codigo gerado em {out}")

@@ -2,7 +2,7 @@
  * p2m_cscript.h - reimplementacao das macros do C-Script do PLECS para rodar
  * o codigo do bloco num microcontrolador, sem o PLECS.
  *
- * Incluido apenas por cscript_user.c (gerado). Independente de familia de MCU.
+ * Incluido pelos cscript_<k>.c (gerados). Independente de familia de MCU.
  */
 #ifndef P2M_CSCRIPT_H
 #define P2M_CSCRIPT_H
@@ -13,34 +13,34 @@
 #include <float.h>
 #include "p2m_config.h"
 
-/* ---- dados do bloco (definidos em cscript_user.c) ---------------------- */
-extern float p2m_u[];                 /* entradas, todos os terminais em sequencia */
-extern float p2m_y[];                 /* saidas, idem                              */
-extern float p2m_x[];                 /* estados discretos                         */
-extern float p2m_time;                /* tempo desde a partida [s]                 */
-extern const int p2m_in_off[];        /* offset de cada terminal de entrada        */
-extern const int p2m_in_w[];          /* largura de cada terminal de entrada       */
-extern const int p2m_out_off[];
-extern const int p2m_out_w[];
-extern const float * const p2m_param[];
-extern const int p2m_param_n[];
+#define P2M_UNUSED __attribute__((unused))   /* tabelas que o C-Script pode nao usar */
+
+/* ---- dados do bloco ------------------------------------------------------
+ * Cada C-Script vira um arquivo cscript_<k>.c que, ANTES de incluir este
+ * header, define CS_U / CS_Y (onde ficam suas entradas e saidas nos vetores
+ * globais), CS_NUM_* e as tabelas estaticas cs_x, cs_in_off, cs_param...
+ * Assim varios C-Scripts convivem no mesmo firmware.
+ */
+extern float p2m_u[];                 /* entradas de todos os blocos  */
+extern float p2m_y[];                 /* saidas de todos os blocos    */
+extern float p2m_time;                /* tempo desde a partida [s]    */
 void p2m_fault(const char *msg);
 
 /* ---- sinais ------------------------------------------------------------- */
-#define InputSignal(t, i)    (p2m_u[p2m_in_off[(t)] + (i)])
-#define OutputSignal(t, i)   (p2m_y[p2m_out_off[(t)] + (i)])
-#define Input(i)             (p2m_u[(i)])
-#define Output(i)            (p2m_y[(i)])
-#define NumInputTerminals    P2M_NUM_IN_TERMINALS
-#define NumOutputTerminals   P2M_NUM_OUT_TERMINALS
-#define NumInputSignals(t)   (p2m_in_w[(t)])
-#define NumOutputSignals(t)  (p2m_out_w[(t)])
-#define NumInputs            (p2m_in_w[0])
-#define NumOutputs           (p2m_out_w[0])
+#define InputSignal(t, i)    (CS_U[cs_in_off[(t)] + (i)])
+#define OutputSignal(t, i)   (CS_Y[cs_out_off[(t)] + (i)])
+#define Input(i)             (CS_U[(i)])
+#define Output(i)            (CS_Y[(i)])
+#define NumInputTerminals    CS_NUM_IN_TERMINALS
+#define NumOutputTerminals   CS_NUM_OUT_TERMINALS
+#define NumInputSignals(t)   (cs_in_w[(t)])
+#define NumOutputSignals(t)  (cs_out_w[(t)])
+#define NumInputs            (cs_in_w[0])
+#define NumOutputs           (cs_out_w[0])
 
 /* ---- estados ------------------------------------------------------------ */
-#define DiscState(i)         (p2m_x[(i)])
-#define NumDiscStates        P2M_NUM_DISC_STATES
+#define DiscState(i)         (cs_x[(i)])
+#define NumDiscStates        CS_NUM_DISC_STATES
 #define NumContStates        0
 #define NumZCSignals         0
 
@@ -54,11 +54,11 @@ void p2m_fault(const char *msg);
 #define SampleTimeOffset(i)  (0.0f)
 
 /* ---- parametros (avaliados na geracao do codigo) ------------------------ */
-#define NumParameters        P2M_NUM_PARAMS
-#define ParamRealData(p, i)  (p2m_param[(p)][(i)])
-#define ParamNumElements(p)  (p2m_param_n[(p)])
+#define NumParameters        CS_NUM_PARAMS
+#define ParamRealData(p, i)  (cs_param[(p)][(i)])
+#define ParamNumElements(p)  (cs_param_n[(p)])
 #define ParamNumDims(p)      2
-#define ParamDim(p, d)       ((d) == 0 ? 1 : p2m_param_n[(p)])
+#define ParamDim(p, d)       ((d) == 0 ? 1 : cs_param_n[(p)])
 
 /* ---- mensagens ------------------------------------------------------------ */
 #define SetErrorMessage(s)   p2m_fault(s)

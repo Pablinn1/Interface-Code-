@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .generator import (ROOT, ConfigError, Plan, emit, load_board, make_plan,
-                        numeric_param, param_exprs)
+from .coder_reader import find_codegen_folder, read_coder_folder
+from .emitter import emit
+from .generator import (ROOT, ConfigError, Plan, _cs_names, block_specs, load_board, make_plan,
+                        numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
 
 
@@ -91,19 +93,40 @@ def describe_model(path: str | Path) -> dict:
 
 # --------------------------------------------------------------- projeto
 
+def describe_coder(path: str | Path) -> dict:
+    """Bloco do PLECS Coder (target Generic) para a interface."""
+    folder = find_codegen_folder(path)
+    m = read_coder_folder(folder)
+    code = {}
+    for f in m.c_files + m.h_files:
+        if f.stem == m.base:
+            code[f.name] = f.read_text(encoding="utf-8", errors="replace")
+    errors = [p for p in m.problems if not p.startswith("aviso")]
+    return dict(folder=str(folder), base=m.base, name=m.base or folder.name, ts=m.ts,
+                float_type=m.float_type, inputs=[p.name for p in m.inputs],
+                outputs=[p.name for p in m.outputs], files=[f.name for f in m.c_files + m.h_files],
+                problems=errors, warnings=[p for p in m.problems if p.startswith("aviso")],
+                code=code)
+
+
 def default_output(proj: dict) -> str:
-    return proj.get("saida") or \
-        f"build_{Path(proj['modelo']).stem}_{proj.get('placa', 'nucleo_f401re')}"
+    if proj.get("saida"):
+        return proj["saida"]
+    first = block_specs(proj)[0]
+    if first.get("tipo", "cscript") == "coder":
+        stem = Path(first["pasta"]).name.removesuffix("_codegen")
+    else:
+        stem = Path(first["modelo"]).stem
+    stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in stem)
+    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}"
 
 
-def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path, str]:
-    """Valida o projeto e gera o codigo. Retorna (plano, pasta de saida, nome)."""
+def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path]:
+    """Valida o projeto e gera o codigo. Retorna (plano, pasta de saida)."""
     plan = make_plan(proj, proj_dir)
     out = proj_dir / default_output(proj)
-    name = Path(proj["modelo"]).stem
-    emit(plan, out, f"{name}/{plan.cs.path}", proj.get("forcar_float", True),
-         proj.get("parar_se_estourar", True))
-    return plan, out, name
+    emit(plan, out, proj.get("forcar_float", True), proj.get("parar_se_estourar", True))
+    return plan, out
 
 
 def plan_summary(plan: Plan) -> dict:
@@ -114,6 +137,9 @@ def plan_summary(plan: Plan) -> dict:
                          desc=f"ADC canal {a['ch']}, escala {a['scale']:g}, offset {a['offset']:g}"))
     for d in plan.din:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital"))
+    for dst, src in plan.links:
+        rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
+                         desc="ligação entre blocos"))
     for p in plan.pwm:
         kind = "tensão média (PWM + RC)" if p["fn"] == "analogica" else "PWM"
         rows.append(dict(sig=p["sig"].name, pin=p["pin"], dir="out",
@@ -121,7 +147,73 @@ def plan_summary(plan: Plan) -> dict:
                               f"faixa {p['lo']:g}..{p['hi']:g}"))
     for d in plan.dout:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="out",
-                         desc=f"saida digital (liga acima de {d['thr']:g})"))
-    return dict(cscript=plan.cs.path, board=b["name"], ts=plan.ts,
+                         desc=f"saída digital (liga acima de {d['thr']:g})"))
+    blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label) for bl in plan.blocks]
+    order = [plan.blocks[k].name for k in plan.order]
+    return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,
                 rows=rows, warnings=list(plan.warnings), led=plan.led)
+
+
+# --------------------------------------------------------- blocos (tela)
+
+def normalize_project(proj: dict, proj_dir: Path) -> dict:
+    """Converte projetos antigos (um C-Script, sinais por numero) para o formato em blocos."""
+    if proj.get("blocos"):
+        return proj
+    model = (proj_dir / proj["modelo"]).resolve()
+    cs = pick_cscript(model, proj.get("cscript"))
+    name = cs.name
+    names = {"in": _cs_names(cs.widths("NumInputs"), "u"),
+             "out": _cs_names(cs.widths("NumOutputs"), "y")}
+
+    def conv(spec, kind):
+        if isinstance(spec, str):
+            return spec if spec.startswith(name + ".") else f"{name}.{spec}"
+        t, i = (spec, 0) if isinstance(spec, int) else (int(spec[0]), int(spec[1]))
+        for nm, tt, ii in names[kind]:
+            if (tt, ii) == (t, i):
+                return f"{name}.{nm}"
+        return f"{name}.?{t},{i}"
+
+    new = {k: v for k, v in proj.items() if k not in ("modelo", "cscript", "parametros")}
+    new["blocos"] = [dict(nome=name, tipo="cscript", modelo=str(model), cscript=cs.path,
+                          parametros=proj.get("parametros", {}))]
+    new["entradas"] = [dict(e, sinal=conv(e.get("sinal", 0), "in")) for e in proj.get("entradas", [])]
+    new["saidas"] = [dict(o, sinal=conv(o.get("sinal", 0), "out")) for o in proj.get("saidas", [])]
+    return new
+
+
+def describe_block(spec: dict, proj_dir: Path) -> dict:
+    """Descricao de um bloco do projeto para a tela (sem lancar erro)."""
+    kind = spec.get("tipo", "cscript")
+    base = dict(kind=kind, spec={k: v for k, v in spec.items() if k not in ("nome", "parametros")},
+                params_user=spec.get("parametros", {}), inputs=[], outputs=[], ts=None,
+                problems=[], warnings=[], code={}, params=[], label="")
+    try:
+        if kind == "coder":
+            d = describe_coder(proj_dir / spec["pasta"])
+            base.update(name=spec.get("nome") or d["name"], inputs=d["inputs"], outputs=d["outputs"],
+                        ts=d["ts"], problems=d["problems"], warnings=d["warnings"], code=d["code"],
+                        label=f"{Path(d['folder']).name.removesuffix('_codegen')}/{d['base']}",
+                        info=dict(base=d["base"], folder=d["folder"], files=d["files"],
+                                  float_type=d["float_type"]))
+            base["spec"]["pasta"] = d["folder"]
+        else:
+            model = (proj_dir / spec["modelo"]).resolve()
+            m = describe_model(model)
+            c = next((c for c in m["cscripts"] if c["path"] == spec.get("cscript")
+                      or c["name"] == spec.get("cscript")), None)
+            if c is None:
+                if spec.get("cscript") or len(m["cscripts"]) != 1:
+                    raise ConfigError(f"C-Script '{spec.get('cscript')}' nao encontrado em {model.name}.")
+                c = m["cscripts"][0]
+            base.update(name=spec.get("nome") or c["name"], inputs=[s["name"] for s in c["inputs"]],
+                        outputs=[s["name"] for s in c["outputs"]], ts=c["ts"],
+                        problems=c["problems"], code=c["code"], params=c["params"],
+                        label=f"{m['name']}/{c['path']}")
+            base["spec"].update(modelo=str(model), cscript=c["path"])
+    except (ConfigError, OSError, KeyError) as e:
+        base.setdefault("name", spec.get("nome") or "?")
+        base["problems"] = [str(e)]
+    return base

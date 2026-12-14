@@ -26,9 +26,10 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m import toolchain  # noqa: E402
-from p2m.serial_link import SerialLink, list_ports  # noqa: E402
+from p2m.serial_link import SIM_PORT, SerialLink, list_ports  # noqa: E402
 from p2m.generator import ConfigError, make_plan  # noqa: E402
-from p2m.service import (default_output, describe_board, describe_model,  # noqa: E402
+from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
+                         describe_coder, describe_model, normalize_project,
                          list_boards, plan_summary, prepare)
 
 ROOT = Path(__file__).resolve().parent
@@ -79,6 +80,9 @@ if kind == "save":
     p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
                                      filetypes=ft["json"], initialdir=init or None,
                                      initialfile=name)
+elif kind == "folder":
+    p = filedialog.askdirectory(title="Pasta gerada pelo PLECS Coder (*_codegen)",
+                                initialdir=init or None, mustexist=True)
 else:
     p = filedialog.askopenfilename(title="Abrir", filetypes=ft[kind] + [("Todos", "*.*")],
                                    initialdir=init or None)
@@ -133,7 +137,7 @@ def run_job(job: Job, proj: dict, pdir: Path):
     k = 0
     try:
         job.step(0, "rodando")
-        plan, out, name = prepare(proj, pdir)
+        plan, out = prepare(proj, pdir)
         job.result.update(summary=plan_summary(plan), out=str(out))
         job.step(0, "ok"); k = 1
         job.step(1, "rodando")
@@ -229,7 +233,8 @@ class Handler(BaseHTTPRequestHandler):
     def api_start(self, req):
         s = load_settings()
         return dict(boards=list_boards(), last_project=s.get("last_project"),
-                    last_model=s.get("last_model"), workspace=str(WORKSPACE))
+                    last_model=s.get("last_model"), last_coder=s.get("last_coder"),
+                    workspace=str(WORKSPACE))
 
     def api_board(self, req):
         return describe_board(req["id"])
@@ -242,14 +247,26 @@ class Handler(BaseHTTPRequestHandler):
         save_settings(last_model=d["path"])
         return d
 
+    def api_coder(self, req):
+        d = describe_coder(req["path"])
+        if not d["base"] and d["problems"]:
+            raise ConfigError(d["problems"][0])
+        save_settings(last_coder=d["folder"])
+        return d
+
     def api_open_project(self, req):
         p = Path(req["path"])
         proj = json.loads(p.read_text(encoding="utf-8"))
         m = Path(proj.get("modelo", ""))
         if proj.get("modelo") and not m.is_absolute():
             proj["modelo"] = str((p.parent / m).resolve())
+        proj = normalize_project(proj, p.parent)
         save_settings(last_project=str(p))
         return dict(project=proj, path=str(p))
+
+    def api_blocks(self, req):
+        pdir = project_dir(req)
+        return dict(blocks=[describe_block(b, pdir) for b in req.get("blocos", [])])
 
     def api_save_project(self, req):
         p = Path(req["path"])
@@ -295,8 +312,16 @@ class Handler(BaseHTTPRequestHandler):
         return dict(ports=list_ports(), connected=LINK.port, last=s.get("last_port"))
 
     def api_connect(self, req):
+        sim = None
+        if req["port"] == SIM_PORT and req.get("project"):
+            try:   # o simulador imita os sinais do projeto aberto
+                plan = make_plan(req["project"], project_dir(req))
+                sim = dict(names=[s.name for s in plan.u + plan.y], ts=plan.ts,
+                           label=plan.label, nu=len(plan.u))
+            except Exception:
+                sim = None
         try:
-            LINK.connect(req["port"])
+            LINK.connect(req["port"], sim)
         except RuntimeError as e:
             raise ConfigError(str(e))
         save_settings(last_port=req["port"])

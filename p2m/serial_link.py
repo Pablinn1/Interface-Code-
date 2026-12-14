@@ -60,11 +60,11 @@ class SerialLink:
         self.legacy = False
 
     # ------------------------------------------------------------ conexao
-    def connect(self, port: str):
+    def connect(self, port: str, sim: dict | None = None):
         self.disconnect()
         self._reset()
         if port == SIM_PORT:
-            ser = FakeBoard()
+            ser = FakeBoard(**(sim or {}))
         else:
             try:
                 import serial
@@ -182,15 +182,20 @@ class SerialLink:
 # ============================================================== simulador
 
 class FakeBoard:
-    """Imita o firmware: u0 = seno com ruido, y0 = 2*u0 limitado (o exemplo do F303)."""
+    """Imita o firmware. Sem projeto: u0 = seno com ruido, y0 = 2*u0 limitado (o exemplo do F303).
+    Com projeto: usa os nomes de sinais e o periodo dele; entradas sao senos, cada saida
+    imita 2*entrada limitada a 0..3.3 V (so para testar a tela)."""
 
-    def __init__(self):
+    def __init__(self, names=None, ts=1e-4, label="C-Script", nu=None):
         self.buf = bytearray()
         self.cv = threading.Condition()
         self.t0 = time.time()
-        self.ts = 1e-4
-        self.n, self.chn = 500, 2
-        self.names = ["u0", "y0"]
+        self.ts = float(ts or 1e-4)
+        self.label = str(label or "C-Script").replace("|", "/")
+        self.names = [str(n).replace(",", " ").replace("|", " ") for n in (names or ["u0", "y0"])][:8]
+        self.nu = max(0, min(int(nu if nu is not None else 1), len(self.names)))
+        self.chn = len(self.names)
+        self.n = min(500, 8192 // (4 * self.chn))
         self.calc_max = 0.0
         self.scope_req = None
         self.closed = False
@@ -199,9 +204,11 @@ class FakeBoard:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _sig(self, t: float) -> list[float]:
-        u = 1.4 + 1.1 * math.sin(2 * math.pi * 50 * t) + 0.25 * math.sin(2 * math.pi * 730 * t) \
-            + random.gauss(0, 0.01)
-        return [u, min(max(2 * u, 0.0), 3.3)]
+        us = [1.4 + 1.1 * math.sin(2 * math.pi * 50 * (k + 1) * t + k) + 0.25 * math.sin(2 * math.pi * 730 * t)
+              + random.gauss(0, 0.01) for k in range(self.nu)]
+        base = us or [1.4 + 1.1 * math.sin(2 * math.pi * 50 * t)]
+        ys = [min(max(2 * base[k % len(base)], 0.0), 3.3) for k in range(self.chn - self.nu)]
+        return us + ys
 
     def _push(self, b: bytes):
         with self.cv:
@@ -209,7 +216,7 @@ class FakeBoard:
             self.cv.notify_all()
 
     def _info(self):
-        self._push(f"#INFO|Simulador/C-Script|PC|{self.ts:.6e}|{self.n}|{self.chn}|1|"
+        self._push(f"#INFO|{self.label}|PC (simulador)|{self.ts:.6e}|{self.n}|{self.chn}|{self.nu}|"
                    f"{','.join(self.names)}\n".encode())
 
     def _run(self):

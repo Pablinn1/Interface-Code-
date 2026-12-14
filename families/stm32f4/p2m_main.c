@@ -22,9 +22,8 @@
 extern float p2m_u[];
 extern float p2m_y[];
 extern float p2m_time;
-void p2m_cs_start(void);
-void p2m_cs_output(void);
-void p2m_cs_update(void);
+void p2m_model_start(void);   /* p2m_model.c (gerado): todos os blocos */
+void p2m_model_step(void);
 
 /* ---------------------------------------------------------------- estado */
 static volatile uint32_t task_count;
@@ -261,8 +260,7 @@ static inline void task_step(void)
     }
 
     uint32_t c0 = DWT->CYCCNT;
-    p2m_cs_output();
-    p2m_cs_update();
+    p2m_model_step();
     uint32_t cyc = DWT->CYCCNT - c0;
     p2m_time += P2M_TS;
 
@@ -514,8 +512,8 @@ int main(void)
     inputs_init();
     outputs_init();
     task_timer_init();
-    p2m_cs_start();
-    start_all();
+    p2m_model_start();
+    if (!stopped) start_all();
 
     uint32_t t_last = DWT->CYCCNT, ticks = 0;
     for (;;) {

@@ -41,7 +41,9 @@ async function toggleConnect() {
     L.st = await api("disconnect");
   } else {
     $("#connState").className = "pill wait"; $("#connState").textContent = "conectando…";
-    const r = await api("connect", { port: $("#portSel").value });
+    const port = $("#portSel").value;
+    const sim = port === "SIMULADOR" && S.blocks.length ? { project: buildProject(), project_path: S.projectPath } : {};
+    const r = await api("connect", { port, ...sim });
     if (r.error) { L.st = null; $("#liveMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderLive(); return; }
     L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = "";
   }
@@ -82,8 +84,8 @@ function renderLive() {
   if (st && st.error) msg += msgBox("err", esc(st.error));
   if (on && st.legacy) msg += msgBox("warn", "<b>A placa está com um firmware antigo,</b> que não tem o painel. Grave de novo no passo 3 e reconecte.");
   else if (on && st.silent && !st.info) msg += msgBox("warn", "Nenhum dado chegando. Confira se esta é a porta do ST-LINK e se a placa foi gravada por esta versão. Aperte o botão preto (RESET) da placa se precisar.");
-  if (on && st.info && S.cs && !st.info.model.endsWith("/" + S.cs.path) && st.port !== "SIMULADOR")
-    msg += msgBox("info", `A placa está rodando <b>${esc(st.info.model)}</b>, que não é o C-Script aberto agora (${esc(S.cs.path)}).`);
+  if (on && st.info && S.valid && st.info.model !== S.valid.label && st.port !== "SIMULADOR")
+    msg += msgBox("info", `A placa está rodando <b>${esc(st.info.model)}</b>, que não é o projeto aberto agora (${esc(S.valid.label)}). Grave no passo 3 se quiser atualizar.`);
   if (on && st.tele && st.tele.stopped)
     msg += msgBox("err", `<b>Saídas desligadas por segurança:</b> ${esc(st.stop_reason || "?")}. Aperte RESET na placa para recomeçar.`);
   $("#liveMsg").innerHTML = msg;
@@ -103,9 +105,9 @@ function renderStats() {
   const tsUs = info.ts * 1e6;
   const tiles = [
     ["Estado", t.stopped ? "✖ PARADO" : "● Rodando", t.stopped ? "saídas desligadas" : `há ${fmtT(t.count * info.ts)}`, t.stopped],
-    ["Cálculo do C-Script", fmt(t.calc) + " µs", `máx ${fmt(t.calc_max)} µs (${fmt(t.calc_max / tsUs * 100)} % do período)`, false],
+    ["Cálculo dos blocos", fmt(t.calc) + " µs", `máx ${fmt(t.calc_max)} µs (${fmt(t.calc_max / tsUs * 100)} % do período)`, false],
     ["Ocupação máxima", fmt(t.occ) + " %", `do período de ${fmt(tsUs)} µs`, t.occ > 80],
-    ["Estouros de tempo", String(t.overruns), t.overruns ? "o C-Script não coube no período" : "nenhum", t.overruns > 0],
+    ["Estouros de tempo", String(t.overruns), t.overruns ? "o cálculo não coube no período" : "nenhum", t.overruns > 0],
   ];
   $("#liveStats").innerHTML = tiles.map(([k, v, sub, bad]) =>
     `<div class="stat${bad ? " alarm" : ""}"><div class="k">${k}</div><div class="v">${esc(v)}</div><div class="sub">${esc(sub)}</div></div>`).join("") +

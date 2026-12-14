@@ -1,0 +1,248 @@
+"""Gera os fontes do firmware a partir do plano (generator.make_plan)."""
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from .generator import ROOT, Block, Plan, _port_pin
+
+
+def _cfloat(v: float) -> str:
+    return repr(float(v)) + "f"
+
+
+def _cstr(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _pll_p_bits(p: int) -> int:
+    return {2: 0, 4: 1, 6: 2, 8: 3}[p]
+
+
+def _ppre(div: int) -> int:
+    return {1: 0, 2: 4, 4: 5, 8: 6, 16: 7}[div]
+
+
+def _clean(out: Path):
+    """Apaga o que foi gerado antes nesta pasta de compilacao (so arquivos nossos)."""
+    out.mkdir(parents=True, exist_ok=True)
+    for f in list(out.glob("*.c")) + list(out.glob("*.h")):
+        f.unlink()
+    for d in out.glob("blk_*"):
+        if d.is_dir():
+            shutil.rmtree(d)
+
+
+def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
+    _clean(out)
+    _emit_config(plan, out, force_float, on_overrun_stop)
+    _emit_io(plan, out)
+    cs_index = 0
+    for b in plan.blocks:
+        if b.kind == "cscript":
+            b.cs_index = cs_index
+            _emit_cscript(plan, b, out)
+            cs_index += 1
+        else:
+            dst = out / f"blk_{b.coder.base}"
+            dst.mkdir()
+            for f in b.coder.c_files + b.coder.h_files:
+                shutil.copy2(f, dst / f.name)
+    _emit_model(plan, out)
+    fam = ROOT / "families" / plan.board["family"]
+    for f in fam.glob("*.[ch]"):
+        shutil.copy2(f, out / f.name)
+    shutil.copy2(ROOT / "runtime" / "p2m_cscript.h", out / "p2m_cscript.h")
+
+
+# --------------------------------------------------------------- config
+
+def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
+    b, c = plan.board, plan.board["clock"]
+    nu, ny = len(plan.u), len(plan.y)
+    sysclk = int(b["sysclk_mhz"] * 1e6)
+    apb1 = int(c["apb1_mhz"] * 1e6)
+    uart = b["uart"]
+    vos = 2 if b["sysclk_mhz"] <= 84 else 3
+    # osciloscopio: ate 8 sinais, buffer de ~8 KB (~0,4 s a 115200 baud)
+    scope_ch = max(1, min(nu + ny, 8))
+    scope_n = min(500, 8192 // (4 * scope_ch))
+    tx_p, tx_n = _port_pin(uart["tx"])
+    rx_p, rx_n = _port_pin(uart["rx"])
+    lines = [
+        "/* gerado por plecs2mcu - nao edite */",
+        "#ifndef P2M_CONFIG_H", "#define P2M_CONFIG_H",
+        f"#define P2M_MODEL_NAME {_cstr(plan.label.replace('|', '/'))}",
+        f"#define P2M_BOARD_NAME {_cstr(b['name'])}",
+        f"#define P2M_TS {_cfloat(plan.ts)}",
+        f"#define P2M_TASK_ARR {plan.task_arr}u",
+        f"#define P2M_FORCE_FLOAT {int(force_float)}",
+        f"#define P2M_ON_OVERRUN_STOP {int(on_overrun_stop)}",
+        f"#define P2M_NUM_U {nu}", f"#define P2M_NUM_Y {ny}",
+        f"#define P2M_NUM_AIN {len(plan.ain)}", f"#define P2M_NUM_DIN {len(plan.din)}",
+        f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
+        f"#define P2M_NUM_DOUT {len(plan.dout)}",
+        f"#define P2M_SCOPE_CH {scope_ch}u   /* canais do osciloscopio: u... depois y... */",
+        f"#define P2M_SCOPE_N {scope_n}u    /* amostras por captura */",
+        f"#define P2M_ADC_VREF {_cfloat(b['adc_vref'])}",
+        f"#define P2M_ADC_FULL {_cfloat(2 ** b['adc_bits'] - 1)}",
+        "#define P2M_ADC_SMP 3u   /* 56 ciclos de amostragem */",
+        f"#define P2M_SYSCLK_HZ {sysclk}u",
+        f"#define P2M_PLL_M {c['pll_m']}u", f"#define P2M_PLL_N {c['pll_n']}u",
+        f"#define P2M_PLL_P_BITS {_pll_p_bits(c['pll_p'])}u", f"#define P2M_PLL_Q {c['pll_q']}u",
+        f"#define P2M_FLASH_WS {c['flash_ws']}u",
+        f"#define P2M_PWR_VOS ({vos}u << PWR_CR_VOS_Pos)",
+        f"#define P2M_CFGR_PRESCALERS (({_ppre(c['apb1_div'])}u << RCC_CFGR_PPRE1_Pos) | "
+        f"({_ppre(c['apb2_div'])}u << RCC_CFGR_PPRE2_Pos))",
+        f"#define P2M_UART {uart['usart']}",
+        f"#define P2M_UART_RCC_ENABLE() (RCC->APB1ENR |= RCC_APB1ENR_{uart['usart']}EN)",
+        f"#define P2M_UART_TX_PORT {tx_p}", f"#define P2M_UART_TX_PIN {tx_n}u",
+        f"#define P2M_UART_RX_PORT {rx_p}", f"#define P2M_UART_RX_PIN {rx_n}u",
+        f"#define P2M_UART_AF {uart['af']}u",
+        f"#define P2M_UART_BRR {round(apb1 / uart['baud'])}u",
+    ]
+    if plan.led:
+        lp, ln = _port_pin(plan.led)
+        lines += ["#define P2M_HAS_LED 1", f"#define P2M_LED_PORT {lp}", f"#define P2M_LED_PIN {ln}u"]
+    else:
+        lines += ["#define P2M_HAS_LED 0"]
+    lines += ["#endif", ""]
+    (out / "p2m_config.h").write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- E/S
+
+def _emit_io(plan: Plan, out: Path):
+    def arr(ctype, name, rows, dummy):
+        body = ",\n    ".join(rows) if rows else dummy
+        return f"const {ctype} {name}[] = {{\n    {body}\n}};\n"
+
+    pp = _port_pin
+    ain = [f"{{{pp(a['pin'])[0]}, {pp(a['pin'])[1]}, {a['ch']}, {a['sig'].flat}, "
+           f"{_cfloat(a['scale'])}, {_cfloat(a['offset'])}}}  /* {a['pin']} -> {a['sig'].name} */"
+           for a in plan.ain]
+    din = [f"{{{pp(d['pin'])[0]}, {pp(d['pin'])[1]}, {d['sig'].flat}, {d['invert']}, "
+           f"{d['pull']}}}  /* {d['pin']} -> {d['sig'].name} */" for d in plan.din]
+    tim = [f"{{{t}, {v['arr']}u, {int(v['center'])}}}" for t, v in plan.pwmtim.items()]
+    pwm = [f"{{{p['timer']}, {p['ch']}, {pp(p['pin'])[0]}, {pp(p['pin'])[1]}, {p['af']}, "
+           f"{p['sig'].flat}, {_cfloat(p['lo'])}, {_cfloat(p['hi'])}}}  /* {p['sig'].name} -> {p['pin']} */"
+           for p in plan.pwm]
+    dout = [f"{{{pp(d['pin'])[0]}, {pp(d['pin'])[1]}, {d['sig'].flat}, {_cfloat(d['thr'])}}}"
+            f"  /* {d['sig'].name} -> {d['pin']} */" for d in plan.dout]
+    clean = lambda s: _cstr(s.replace("|", "/").replace(",", ";"))
+    io = ["/* gerado por plecs2mcu - nao edite */", '#include "p2m_hw.h"', "#include <stddef.h>", "",
+          arr("p2m_ain_t", "p2m_ain", ain, "{0}"),
+          arr("p2m_din_t", "p2m_din", din, "{0}"),
+          arr("p2m_pwmtim_t", "p2m_pwmtim", tim, "{0}"),
+          arr("p2m_pwm_t", "p2m_pwm", pwm, "{0}"),
+          arr("p2m_dout_t", "p2m_dout", dout, "{0}"),
+          arr("char * const", "p2m_u_names", [clean(s.name) for s in plan.u], '""'),
+          arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""')]
+    (out / "p2m_io.c").write_text("\n".join(io), encoding="utf-8")
+
+
+# ------------------------------------------------------------- C-Script
+
+def _emit_cscript(plan: Plan, b: Block, out: Path):
+    cs, k = b.cs, b.cs_index
+    win, wout = cs.widths("NumInputs"), cs.widths("NumOutputs")
+    nx = cs.num_disc_states
+
+    def offs(ws):
+        o, acc = [], 0
+        for w in ws:
+            o.append(acc); acc += w
+        return o
+
+    src = [f"/* gerado por plecs2mcu a partir do C-Script '{cs.path}' (bloco {b.name}) - nao edite */",
+           f"#define CS_U (p2m_u + {b.u_off})", f"#define CS_Y (p2m_y + {b.y_off})",
+           f"#define CS_NUM_IN_TERMINALS {len(win)}", f"#define CS_NUM_OUT_TERMINALS {len(wout)}",
+           f"#define CS_NUM_DISC_STATES {nx}", f"#define CS_NUM_PARAMS {len(b.params)}",
+           '#include "p2m_cscript.h"', "",
+           f"static P2M_UNUSED float cs_x[{max(nx, 1)}];",
+           f"static P2M_UNUSED const int cs_in_off[] = {{{', '.join(map(str, offs(win)))}}};",
+           f"static P2M_UNUSED const int cs_in_w[] = {{{', '.join(map(str, win))}}};",
+           f"static P2M_UNUSED const int cs_out_off[] = {{{', '.join(map(str, offs(wout)))}}};",
+           f"static P2M_UNUSED const int cs_out_w[] = {{{', '.join(map(str, wout))}}};"]
+    for j, vals in enumerate(b.params):
+        src.append(f"static P2M_UNUSED const float cs_param{j}[] = {{{', '.join(_cfloat(v) for v in vals)}}};")
+    src.append("static P2M_UNUSED const float * const cs_param[] = {" +
+               (", ".join(f"cs_param{j}" for j in range(len(b.params))) or "0") + "};")
+    src.append("static P2M_UNUSED const int cs_param_n[] = {" +
+               (", ".join(str(len(v)) for v in b.params) or "0") + "};")
+    src.append("")
+
+    def section(key, label):
+        code = cs.code.get(key, "") or ""
+        return f'#line 1 "C-Script {b.name} [{label}]"\n{code}\n'
+
+    src.append(section("Declarations", "Declarations"))
+    for fn, key, label in (("start", "StartFcn", "Start"), ("output", "OutputFcn", "Output"),
+                           ("update", "UpdateFcn", "Update"),
+                           ("terminate", "TerminateFcn", "Terminate")):
+        src.append(f"void p2m_cs{k}_{fn}(void)\n{{\n{section(key, label)}}}\n")
+    (out / f"cscript_{k}.c").write_text("\n".join(src), encoding="utf-8")
+
+
+# ------------------------------------------------------ cola dos blocos
+
+def _emit_model(plan: Plan, out: Path):
+    nu, ny = len(plan.u), len(plan.y)
+    src = ["/* gerado por plecs2mcu: executa os blocos na ordem das ligacoes - nao edite */",
+           "#include <stdint.h>", "#include <stdbool.h>", '#include "p2m_config.h"']
+    for b in plan.blocks:
+        if b.kind == "coder":
+            src.append(f'#include "{b.coder.base}.h"')
+    src += ["", "void p2m_fault(const char *msg);",
+            f"float p2m_u[{max(nu, 1)}];", f"float p2m_y[{max(ny, 1)}];", "float p2m_time;", ""]
+    for b in plan.blocks:
+        if b.kind == "cscript":
+            k = b.cs_index
+            src.append(f"void p2m_cs{k}_start(void); void p2m_cs{k}_output(void); "
+                       f"void p2m_cs{k}_update(void); void p2m_cs{k}_terminate(void);")
+    src.append("")
+
+    start = []
+    for b in plan.blocks:
+        if b.kind == "cscript":
+            start.append(f"    p2m_cs{b.cs_index}_start();")
+        else:
+            base = b.coder.base
+            arg = "0.0f" if b.coder.init_arg else ""
+            start.append(f"    {base}_initialize({arg});")
+            start.append(f"    if ({base}_errorStatus) p2m_fault({base}_errorStatus);")
+    src += ["void p2m_model_start(void)", "{", *start, "}", ""]
+
+    links_by_block = {}
+    for dst, srcsig in plan.links:
+        links_by_block.setdefault(id(dst.block), []).append((dst, srcsig))
+    step = []
+    for k in plan.order:
+        b = plan.blocks[k]
+        step.append(f"    /* ---- bloco {b.name} ({'C-Script' if b.kind == 'cscript' else 'PLECS Coder'}) */")
+        for dst, s in links_by_block.get(id(b), []):
+            step.append(f"    p2m_u[{dst.flat}] = p2m_y[{s.flat}];   /* {s.name} -> {dst.name} */")
+        if b.kind == "cscript":
+            step.append(f"    p2m_cs{b.cs_index}_output();")
+            step.append(f"    p2m_cs{b.cs_index}_update();")
+        else:
+            base, m = b.coder.base, b.coder
+            for j, p in enumerate(m.inputs):
+                v = f"p2m_u[{b.u_off + j}]"
+                if p.ctype == "bool":
+                    v = f"({v} > 0.5f)"
+                elif p.ctype != "float":
+                    v = f"({p.ctype})({v})"
+                step.append(f"    {base}_U.{p.cexpr} = {v};")
+            step.append(f"    {base}_step();")
+            for j, p in enumerate(m.outputs):
+                step.append(f"    p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};")
+            step.append(f"    if ({base}_errorStatus) p2m_fault({base}_errorStatus);")
+    src += ["void p2m_model_step(void)", "{", *step, "}", ""]
+
+    term = []
+    for b in plan.blocks:
+        term.append(f"    p2m_cs{b.cs_index}_terminate();" if b.kind == "cscript"
+                    else f"    {b.coder.base}_terminate();")
+    src += ["void p2m_model_terminate(void)", "{", *term, "}", ""]
+    (out / "p2m_model.c").write_text("\n".join(src), encoding="utf-8")

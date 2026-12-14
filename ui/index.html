@@ -23,7 +23,7 @@
 
 <div class="layout">
   <nav class="steps" id="steps">
-    <button class="step" data-step="1"><span class="num">1</span><span><b>Modelo</b><small>escolher o C-Script</small></span></button>
+    <button class="step" data-step="1"><span class="num">1</span><span><b>Blocos de código</b><small>C-Script e PLECS Coder</small></span></button>
     <button class="step" data-step="2"><span class="num">2</span><span><b>Placa e ligações</b><small>pinos de entrada e saída</small></span></button>
     <button class="step" data-step="3"><span class="num">3</span><span><b>Gravar</b><small>compilar e enviar à placa</small></span></button>
     <button class="step" data-step="4"><span class="num">4</span><span><b>Painel ao vivo</b><small>medidas e osciloscópio</small></span></button>
@@ -33,22 +33,44 @@
   <main>
     <!-- PASSO 1 -->
     <section class="page" data-page="1">
-      <h1>1. Modelo do PLECS</h1>
-      <p class="lead">Escolha o arquivo <code>.plecs</code>. O código dos blocos C-Script vai para a placa exatamente como está no modelo.</p>
-      <div class="row">
-        <input id="modelPath" class="grow" placeholder="C:\caminho\do\modelo.plecs" spellcheck="false">
-        <button id="btnBrowseModel">Procurar…</button>
-        <button class="primary" id="btnLoadModel">Ler modelo</button>
+      <h1>1. Blocos de código</h1>
+      <p class="lead">O firmware executa estes blocos a cada período da tarefa. Use um <b>C-Script</b> de um modelo do PLECS,
+        o código gerado pelo <b>PLECS Coder</b> (target Generic) ou vários blocos juntos, ligados entre si no passo 2.</p>
+      <div id="blockList" class="cards"></div>
+      <div id="blockDetail"></div>
+
+      <h2>Adicionar bloco</h2>
+      <div class="addgrid">
+        <div class="panel">
+          <b>C-Script de um modelo</b>
+          <p class="hint">Lê o arquivo <code>.plecs</code> e mostra os blocos C-Script dele.</p>
+          <div class="row">
+            <input id="modelPath" class="grow" placeholder="C:\caminho\do\modelo.plecs" spellcheck="false">
+            <button id="btnBrowseModel">Procurar…</button>
+            <button id="btnLoadModel">Ler</button>
+          </div>
+          <div id="modelMsg"></div>
+          <div id="csPick"></div>
+        </div>
+        <div class="panel">
+          <b>Código do PLECS Coder</b>
+          <p class="hint">Pasta <code>*_codegen</code> gerada no PLECS com <b>Coder → Coder options → Target: Generic</b>.
+            Funções de transferência, espaço de estados, PI, circuitos discretizados, C-Scripts internos: tudo entra.</p>
+          <div class="row">
+            <input id="coderPath" class="grow" placeholder="C:\caminho\modelo_codegen" spellcheck="false">
+            <button id="btnBrowseCoder">Procurar…</button>
+            <button class="primary" id="btnAddCoder">Adicionar</button>
+          </div>
+          <div id="coderMsg"></div>
+        </div>
       </div>
-      <div id="modelMsg"></div>
-      <div id="csList" class="cards"></div>
-      <div id="csDetail"></div>
+      <div class="row actions"><button class="primary" id="goStep2">Próximo: ligações →</button></div>
     </section>
 
     <!-- PASSO 2 -->
     <section class="page" data-page="2">
       <h1>2. Placa e ligações</h1>
-      <div id="needModel" class="empty">Escolha primeiro um C-Script no passo 1.</div>
+      <div id="needModel" class="empty">Adicione pelo menos um bloco de código no passo 1.</div>
       <div id="wiring">
         <div class="row">
           <label class="field"><span>Placa</span><select id="boardSel"></select></label>
@@ -57,10 +79,10 @@
         </div>
         <div id="validation"></div>
 
-        <h2>Entradas do C-Script <small>o que a placa mede e entrega ao código</small></h2>
+        <h2>Entradas dos blocos <small>de onde vem cada sinal: um pino da placa ou a saída de outro bloco</small></h2>
         <table class="io" id="inTable"></table>
 
-        <h2>Saídas do C-Script <small>o que o código calcula e a placa gera</small></h2>
+        <h2>Saídas dos blocos <small>o que vai para os pinos (todas aparecem no painel ao vivo)</small></h2>
         <table class="io" id="outTable"></table>
 
         <h2>Mapa de pinos <small>conectores Arduino da placa</small></h2>
@@ -69,7 +91,7 @@
         <details class="adv">
           <summary>Opções avançadas</summary>
           <label class="check"><input type="checkbox" id="optFloat"> Trocar <code>double</code> por <code>float</code> (o FPU do Cortex-M4 só acelera float) — recomendado</label>
-          <label class="check"><input type="checkbox" id="optStop"> Desligar as saídas se o C-Script não couber no período — recomendado</label>
+          <label class="check"><input type="checkbox" id="optStop"> Desligar as saídas se o cálculo não couber no período — recomendado</label>
           <label class="field wide"><span>Pasta do código gerado (relativa ao projeto)</span><input id="optOut" spellcheck="false"></label>
         </details>
       </div>
@@ -104,7 +126,7 @@
       <div id="liveBody">
         <div class="summary-grid" id="liveStats"></div>
 
-        <h2>Osciloscópio <small>sinais do C-Script, amostrados a cada período da tarefa</small></h2>
+        <h2>Osciloscópio <small>sinais dos blocos, amostrados a cada período da tarefa</small></h2>
         <div class="scope-ctrl">
           <label class="field"><span>Janela de tempo</span><select id="scWin"></select></label>
           <label class="field"><span>Gatilho</span><select id="scTrig"></select></label>
