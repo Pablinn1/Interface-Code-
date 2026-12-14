@@ -77,6 +77,7 @@
           <label class="field"><span>Período da tarefa (µs)</span><input id="tsInput" type="number" step="any" min="1"></label>
           <div class="field info" id="tsInfo"></div>
         </div>
+        <div id="boardNote"></div>
         <div id="validation"></div>
 
         <h2>Entradas dos blocos <small>de onde vem cada sinal: um pino da placa ou a saída de outro bloco</small></h2>
@@ -85,7 +86,7 @@
         <h2>Saídas dos blocos <small>o que vai para os pinos (todas aparecem no painel ao vivo)</small></h2>
         <table class="io" id="outTable"></table>
 
-        <h2>Mapa de pinos <small>conectores Arduino da placa</small></h2>
+        <h2>Mapa de pinos <small id="pinMapNote">conectores Arduino da placa</small></h2>
         <div id="pinMap" class="pinmap"></div>
 
         <details class="adv">
@@ -106,7 +107,7 @@
         <div class="row actions">
           <button id="btnBuild">Só compilar</button>
           <button class="primary big" id="btnFlash">Compilar e gravar na placa</button>
-          <span class="hint">Conecte a placa pelo USB do ST-LINK antes de gravar.</span>
+          <span class="hint" id="flashHint">Conecte a placa pelo USB do ST-LINK antes de gravar.</span>
         </div>
         <div id="jobBox"></div>
       </div>
@@ -115,7 +116,7 @@
     <!-- PASSO 4 -->
     <section class="page" data-page="4">
       <h1>4. Painel ao vivo</h1>
-      <p class="lead">A placa envia as medidas pela USB do ST-LINK. Funciona com o firmware gravado por esta versão do programa.</p>
+      <p class="lead"><span id="serialHint">A placa envia as medidas pela USB do ST-LINK.</span> Funciona com o firmware gravado por esta versão do programa.</p>
       <div class="row">
         <label class="field"><span>Porta</span><select id="portSel"></select></label>
         <button id="btnPorts" title="Procurar portas de novo">↻</button>

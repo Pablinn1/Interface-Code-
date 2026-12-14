@@ -84,7 +84,8 @@ def cmd_projeto(path: Path, action: str):
 
     print("Gravando na placa...")
     toolchain.flash(b, res["elf"], settings)
-    print("Pronto! A placa ja esta rodando. Telemetria na porta COM do ST-LINK, 115200 baud.")
+    porta = "do adaptador USB-serial" if b.get("family") == "stm32f1" else "do ST-LINK"
+    print(f"Pronto! A placa ja esta rodando. Telemetria na porta COM {porta}, 115200 baud.")
 
 
 def main(argv):

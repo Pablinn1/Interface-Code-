@@ -46,7 +46,8 @@ def describe_board(board_id: str) -> dict:
     return dict(id=board_id, name=b["name"], mcu=b["mcu"], mhz=b["sysclk_mhz"],
                 timer_mhz=b["timer_clk_mhz"], vref=b["adc_vref"], has_dac=b.get("has_dac", False),
                 flash_kb=b["flash_kb"], ram_kb=b["ram_kb"], task_timer=b["task_timer"],
-                max_ain=4, pins=out)
+                max_ain=4, pins=out, family=b.get("family", "stm32f4"),
+                fpu=bool(b.get("fpu")), ui=b.get("ui", {}))
 
 
 # ------------------------------------------------------------------ modelo

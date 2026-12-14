@@ -1,0 +1,63 @@
+{
+  "name": "Blue Pill (STM32F103C8)",
+  "family": "stm32f1",
+  "mcu": "STM32F103C8Tx",
+  "cmsis_device": "STM32F103xB",
+  "startup": "startup_stm32f103xb.s",
+  "cpu": "cortex-m3",
+  "fpu": null,
+  "flash_kb": 64,
+  "ram_kb": 20,
+  "sysclk_mhz": 72,
+  "timer_clk_mhz": 72,
+  "clock": {"source": "HSE", "hse_mhz": 8, "pll_mul": 9,
+            "apb1_div": 2, "apb2_div": 1, "adc_div": 6, "flash_ws": 2,
+            "apb1_mhz": 36, "apb2_mhz": 72},
+  "uart": {"usart": "USART1", "tx": "PA9", "rx": "PA10", "bus": "apb2", "baud": 115200},
+  "adc_vref": 3.3,
+  "adc_bits": 12,
+  "has_dac": false,
+  "openocd_cfg": ["interface/stlink.cfg", "target/stm32f1x.cfg"],
+  "openocd_pre": ["set CPUTAPID 0"],
+  "flash_hint": "Nao consegui falar com a Blue Pill pelo ST-LINK V2. Confira os 4 fios (3.3V, GND, SWDIO no DIO, SWCLK no CLK). Se ainda falhar, segure o botao RESET da Blue Pill, clique em gravar e solte o botao logo depois.",
+  "ui": {
+    "pinmap": "nomes impressos na placa",
+    "flash": "Ligue o ST-LINK V2 nos 4 pinos de gravação da Blue Pill (3.3V, GND, DIO, CLK).",
+    "serial": "A Blue Pill envia as medidas por um adaptador USB-serial (CH340, CP2102...): RX do adaptador no A9, TX do adaptador no A10 e GND com GND.",
+    "port_hint": "Confira se esta é a porta do adaptador USB-serial e se os fios RX/TX não estão trocados."
+  },
+  "led": "PC13",
+  "reserved": {
+    "PA9": "USART1 TX (adaptador USB-serial)",
+    "PA10": "USART1 RX (adaptador USB-serial)",
+    "PA11": "USB da placa (D-)",
+    "PA12": "USB da placa (D+)",
+    "PA13": "SWDIO (gravacao)",
+    "PA14": "SWCLK (gravacao)"
+  },
+  "task_timer": "TIM2",
+  "connectors": {
+    "A0": "PA0", "A1": "PA1", "A2": "PA2", "A3": "PA3", "A4": "PA4", "A5": "PA5",
+    "A6": "PA6", "A7": "PA7", "A8": "PA8", "A9": "PA9", "A10": "PA10", "A11": "PA11",
+    "A12": "PA12", "A15": "PA15",
+    "B0": "PB0", "B1": "PB1", "B3": "PB3", "B4": "PB4", "B5": "PB5", "B6": "PB6",
+    "B7": "PB7", "B8": "PB8", "B9": "PB9", "B10": "PB10", "B11": "PB11", "B12": "PB12",
+    "B13": "PB13", "B14": "PB14", "B15": "PB15",
+    "C13": "PC13", "C14": "PC14", "C15": "PC15"
+  },
+  "analog_in": {
+    "PA0": 0, "PA1": 1, "PA2": 2, "PA3": 3, "PA4": 4, "PA5": 5, "PA6": 6, "PA7": 7,
+    "PB0": 8, "PB1": 9
+  },
+  "pwm_out": {
+    "PA8":  {"timer": "TIM1", "ch": 1, "af": 0},
+    "PA6":  {"timer": "TIM3", "ch": 1, "af": 0},
+    "PA7":  {"timer": "TIM3", "ch": 2, "af": 0},
+    "PB0":  {"timer": "TIM3", "ch": 3, "af": 0},
+    "PB1":  {"timer": "TIM3", "ch": 4, "af": 0},
+    "PB6":  {"timer": "TIM4", "ch": 1, "af": 0},
+    "PB7":  {"timer": "TIM4", "ch": 2, "af": 0},
+    "PB8":  {"timer": "TIM4", "ch": 3, "af": 0},
+    "PB9":  {"timer": "TIM4", "ch": 4, "af": 0}
+  }
+}

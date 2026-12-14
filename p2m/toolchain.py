@@ -31,15 +31,44 @@ def find_tools(settings: dict) -> dict:
                 openocd_scripts=ocd_root / "share/openocd/scripts")
 
 
-def find_cube_f4(settings: dict) -> Path:
-    if settings.get("cube_f4"):
-        return Path(settings["cube_f4"])
-    cands = sorted(p for p in DEFAULT_CUBE.glob("STM32Cube_FW_F4_V*")
+# familias: pacote da ST com o CMSIS, pasta do dispositivo e arquivo system_*.c
+FAMILIES = {
+    "stm32f4": dict(cube="F4", dev="STM32F4xx", system="system_stm32f4xx.c"),
+    "stm32f1": dict(cube="F1", dev="STM32F1xx", system="system_stm32f1xx.c"),
+}
+
+
+def family_info(board: dict) -> dict:
+    fam = board.get("family", "stm32f4")
+    if fam not in FAMILIES:
+        raise ConfigError(f"Familia '{fam}' nao suportada. Familias: {', '.join(FAMILIES)}")
+    return FAMILIES[fam]
+
+
+def find_cube(settings: dict, family: str = "stm32f4") -> Path:
+    tag = FAMILIES[family]["cube"]
+    key = f"cube_{tag.lower()}"
+    if settings.get(key):
+        return Path(settings[key])
+    cands = sorted(p for p in DEFAULT_CUBE.glob(f"STM32Cube_FW_{tag}_V*")
                    if p.is_dir() and (p / "Drivers/CMSIS").is_dir())
     if not cands:
-        raise ConfigError("Nao achei o pacote STM32Cube_FW_F4 (drivers CMSIS da ST). Instale pelo "
-                          "STM32CubeMX/IDE ou informe \"ferramentas\": {\"cube_f4\": \"...\"}.")
+        raise ConfigError(f"Nao achei o pacote STM32Cube_FW_{tag} (drivers CMSIS da ST). Instale "
+                          f"pelo STM32CubeMX/IDE ou informe \"ferramentas\": {{\"{key}\": \"...\"}}.")
     return cands[-1]
+
+
+def find_cube_f4(settings: dict) -> Path:
+    return find_cube(settings, "stm32f4")
+
+
+def arch_flags(board: dict) -> list[str]:
+    """-mcpu/-mfpu da placa. Sem FPU (Cortex-M3): float em software."""
+    cpu = board.get("cpu", "cortex-m4")
+    fpu = board.get("fpu")
+    if fpu:
+        return [f"-mcpu={cpu}", "-mthumb", f"-mfpu={fpu}", "-mfloat-abi=hard"]
+    return [f"-mcpu={cpu}", "-mthumb", "-mfloat-abi=soft"]
 
 
 def _run(cmd, cwd=None):
@@ -72,10 +101,11 @@ def _friendly_compile_error(log: str) -> str:
 
 def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dict:
     tools = find_tools(settings)
-    cube = find_cube_f4(settings)
-    dev = cube / "Drivers/CMSIS/Device/ST/STM32F4xx"
+    fam = family_info(board)
+    cube = find_cube(settings, board.get("family", "stm32f4"))
+    dev = cube / "Drivers/CMSIS/Device/ST" / fam["dev"]
     startup = dev / "Source/Templates/gcc" / board["startup"]
-    system_c = dev / "Source/Templates/system_stm32f4xx.c"
+    system_c = dev / "Source/Templates" / fam["system"]
     tpl = Path(__file__).resolve().parent.parent / "families" / board["family"] / "linker.ld.tpl"
     ld = out / "linker.ld"
     ld.write_text(tpl.read_text(encoding="utf-8")
@@ -84,7 +114,7 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
 
     objdir = out / "obj"
     objdir.mkdir(exist_ok=True)
-    arch = ["-mcpu=cortex-m4", "-mthumb", f"-mfpu={board['fpu']}", "-mfloat-abi=hard"]
+    arch = arch_flags(board)
     cflags = arch + ["-O2", "-g", "-std=gnu11", "-Wall", "-ffunction-sections",
                      "-fdata-sections", f"-D{board['cmsis_device']}",
                      f"-I{out}", f"-I{dev / 'Include'}", f"-I{cube / 'Drivers/CMSIS/Include'}"]
@@ -134,13 +164,24 @@ def flash(board: dict, elf: Path, settings: dict) -> str:
     if not tools["openocd"].exists():
         raise ConfigError(f"OpenOCD nao encontrado em {tools['openocd']}.")
     elf_s = str(elf).replace("\\", "/")
-    rc, log = _run([tools["openocd"], "-s", tools["openocd_scripts"], "-f", board["openocd_cfg"],
-                    "-c", f"program {{{elf_s}}} verify reset exit"])
+    # "openocd_cfg": um arquivo (placa com ST-LINK embutido) ou uma lista
+    # (ex.: ST-LINK V2 avulso + alvo); "openocd_pre": comandos antes dos arquivos
+    cfgs = board["openocd_cfg"]
+    cfgs = [cfgs] if isinstance(cfgs, str) else list(cfgs)
+    cmd = [tools["openocd"], "-s", tools["openocd_scripts"]]
+    for c in board.get("openocd_pre", []):
+        cmd += ["-c", c]
+    for c in cfgs:
+        cmd += ["-f", c]
+    rc, log = _run(cmd + ["-c", f"program {{{elf_s}}} verify reset exit"])
     if rc:
         hint = ""
         if re.search(r"open failed|unable to open|LIBUSB|No device", log, re.I):
             hint = ("A placa nao foi encontrada. Confira o cabo USB (precisa ser de dados), "
                     "se o driver do ST-LINK esta instalado e se nenhum outro programa "
                     "(STM32CubeIDE, PLECS) esta usando o ST-LINK.\n\n")
+        elif board.get("flash_hint") and re.search(
+                r"init mode failed|unable to connect|Error connecting DP|target voltage", log, re.I):
+            hint = board["flash_hint"] + "\n\n"
         raise ConfigError(f"{hint}Falha ao gravar a placa.\n\nDetalhes tecnicos:\n{log.strip()[-2500:]}")
     return log

@@ -59,11 +59,14 @@ def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
 
 def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
     b, c = plan.board, plan.board["clock"]
+    fam = b.get("family", "stm32f4")
     nu, ny = len(plan.u), len(plan.y)
     sysclk = int(b["sysclk_mhz"] * 1e6)
     apb1 = int(c["apb1_mhz"] * 1e6)
     uart = b["uart"]
-    vos = 2 if b["sysclk_mhz"] <= 84 else 3
+    # clock da USART: APB1 (padrao, ex.: USART2 da Nucleo) ou APB2 (ex.: USART1)
+    ubus = uart.get("bus", "apb1")
+    uclk = apb1 if ubus == "apb1" else int(c["apb2_mhz"] * 1e6)
     # osciloscopio: ate 8 sinais, buffer de ~8 KB (~0,4 s a 115200 baud)
     scope_ch = max(1, min(nu + ny, 8))
     scope_n = min(500, 8192 // (4 * scope_ch))
@@ -86,20 +89,16 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_SCOPE_N {scope_n}u    /* amostras por captura */",
         f"#define P2M_ADC_VREF {_cfloat(b['adc_vref'])}",
         f"#define P2M_ADC_FULL {_cfloat(2 ** b['adc_bits'] - 1)}",
-        "#define P2M_ADC_SMP 3u   /* 56 ciclos de amostragem */",
-        f"#define P2M_SYSCLK_HZ {sysclk}u",
-        f"#define P2M_PLL_M {c['pll_m']}u", f"#define P2M_PLL_N {c['pll_n']}u",
-        f"#define P2M_PLL_P_BITS {_pll_p_bits(c['pll_p'])}u", f"#define P2M_PLL_Q {c['pll_q']}u",
-        f"#define P2M_FLASH_WS {c['flash_ws']}u",
-        f"#define P2M_PWR_VOS ({vos}u << PWR_CR_VOS_Pos)",
-        f"#define P2M_CFGR_PRESCALERS (({_ppre(c['apb1_div'])}u << RCC_CFGR_PPRE1_Pos) | "
-        f"({_ppre(c['apb2_div'])}u << RCC_CFGR_PPRE2_Pos))",
+    ]
+    lines += _clock_lines(fam, b, c, sysclk)
+    bus = ubus.upper()
+    lines += [
         f"#define P2M_UART {uart['usart']}",
-        f"#define P2M_UART_RCC_ENABLE() (RCC->APB1ENR |= RCC_APB1ENR_{uart['usart']}EN)",
+        f"#define P2M_UART_RCC_ENABLE() (RCC->{bus}ENR |= RCC_{bus}ENR_{uart['usart']}EN)",
         f"#define P2M_UART_TX_PORT {tx_p}", f"#define P2M_UART_TX_PIN {tx_n}u",
         f"#define P2M_UART_RX_PORT {rx_p}", f"#define P2M_UART_RX_PIN {rx_n}u",
-        f"#define P2M_UART_AF {uart['af']}u",
-        f"#define P2M_UART_BRR {round(apb1 / uart['baud'])}u",
+        f"#define P2M_UART_AF {uart.get('af', 0)}u",
+        f"#define P2M_UART_BRR {round(uclk / uart['baud'])}u",
     ]
     if plan.led:
         lp, ln = _port_pin(plan.led)
@@ -108,6 +107,32 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         lines += ["#define P2M_HAS_LED 0"]
     lines += ["#endif", ""]
     (out / "p2m_config.h").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _clock_lines(fam: str, b: dict, c: dict, sysclk: int) -> list[str]:
+    """Macros de clock e do ADC, que mudam de uma familia para outra."""
+    if fam == "stm32f1":
+        # HSE (cristal) x PLLMUL; ADC no maximo 14 MHz (prescaler no RCC)
+        adcpre = {2: 0, 4: 1, 6: 2, 8: 3}[c["adc_div"]]
+        return [
+            "#define P2M_ADC_SMP 3u   /* 28,5 ciclos de amostragem */",
+            f"#define P2M_SYSCLK_HZ {sysclk}u",
+            f"#define P2M_FLASH_WS {c['flash_ws']}u",
+            f"#define P2M_CFGR_CLOCK (RCC_CFGR_PLLSRC | ({c['pll_mul'] - 2}u << RCC_CFGR_PLLMULL_Pos) | "
+            f"({_ppre(c['apb1_div'])}u << RCC_CFGR_PPRE1_Pos) | "
+            f"({_ppre(c['apb2_div'])}u << RCC_CFGR_PPRE2_Pos) | ({adcpre}u << RCC_CFGR_ADCPRE_Pos))",
+        ]
+    vos = 2 if b["sysclk_mhz"] <= 84 else 3
+    return [
+        "#define P2M_ADC_SMP 3u   /* 56 ciclos de amostragem */",
+        f"#define P2M_SYSCLK_HZ {sysclk}u",
+        f"#define P2M_PLL_M {c['pll_m']}u", f"#define P2M_PLL_N {c['pll_n']}u",
+        f"#define P2M_PLL_P_BITS {_pll_p_bits(c['pll_p'])}u", f"#define P2M_PLL_Q {c['pll_q']}u",
+        f"#define P2M_FLASH_WS {c['flash_ws']}u",
+        f"#define P2M_PWR_VOS ({vos}u << PWR_CR_VOS_Pos)",
+        f"#define P2M_CFGR_PRESCALERS (({_ppre(c['apb1_div'])}u << RCC_CFGR_PPRE1_Pos) | "
+        f"({_ppre(c['apb2_div'])}u << RCC_CFGR_PPRE2_Pos))",
+    ]
 
 
 # ---------------------------------------------------------------- E/S

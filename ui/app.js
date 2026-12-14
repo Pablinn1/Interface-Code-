@@ -215,7 +215,25 @@ function resetAll() {
 async function setBoard(id) {
   const r = await api("board", { id });
   if (r.error) { toast(r.error.message); return false; }
-  S.board = r; return true;
+  S.board = r; applyBoardTexts(); return true;
+}
+
+/* textos que dependem da placa (gravador, porta serial, nomes dos pinos) */
+const BOARD_TEXT_DEFAULTS = {};
+function applyBoardTexts() {
+  const ui = (S.board && S.board.ui) || {};
+  for (const [id, key] of [["pinMapNote", "pinmap"], ["flashHint", "flash"], ["serialHint", "serial"]]) {
+    const el = $("#" + id);
+    if (!el) continue;
+    if (!(id in BOARD_TEXT_DEFAULTS)) BOARD_TEXT_DEFAULTS[id] = el.textContent;
+    el.textContent = ui[key] || BOARD_TEXT_DEFAULTS[id];
+  }
+  const note = $("#boardNote");
+  if (note) note.innerHTML = S.board && !S.board.fpu
+    ? msgBox("info", `<b>${esc(S.board.name)} não tem unidade de ponto flutuante (FPU).</b> As contas em float ` +
+        "são feitas em software, bem mais lentas. Depois de gravar, confira o <b>tempo de cálculo</b> no painel; " +
+        "se estourar, aumente o período da tarefa.")
+    : "";
 }
 
 async function openProject(path) {
@@ -400,7 +418,9 @@ async function init() {
   if (r.error) { $("#modelMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
   S.boards = r.boards;
   $("#boardSel").innerHTML = r.boards.map(b => `<option value="${b.id}">${esc(b.name)} — ${esc(b.mcu)}</option>`).join("");
-  await setBoard(r.boards[0].id);
+  /* placa padrao de um projeto novo: a Nucleo-F401RE (a primeira do acervo) */
+  const def = r.boards.find(b => b.id === "nucleo_f401re") || r.boards[0];
+  await setBoard(def.id);
   if (r.last_project) {
     $("#modelMsg").innerHTML = msgBox("info", `Último projeto: <button class="link" id="openLast">${esc(r.last_project)}</button>`);
     $("#openLast").onclick = () => openProject(r.last_project);

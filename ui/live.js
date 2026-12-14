@@ -83,7 +83,7 @@ function renderLive() {
   let msg = "";
   if (st && st.error) msg += msgBox("err", esc(st.error));
   if (on && st.legacy) msg += msgBox("warn", "<b>A placa está com um firmware antigo,</b> que não tem o painel. Grave de novo no passo 3 e reconecte.");
-  else if (on && st.silent && !st.info) msg += msgBox("warn", "Nenhum dado chegando. Confira se esta é a porta do ST-LINK e se a placa foi gravada por esta versão. Aperte o botão preto (RESET) da placa se precisar.");
+  else if (on && st.silent && !st.info) msg += msgBox("warn", "Nenhum dado chegando. " + ((S.board && S.board.ui && S.board.ui.port_hint) || "Confira se esta é a porta do ST-LINK e se a placa foi gravada por esta versão.") + " Aperte o botão RESET da placa se precisar.");
   if (on && st.info && S.valid && st.info.model !== S.valid.label && st.port !== "SIMULADOR")
     msg += msgBox("info", `A placa está rodando <b>${esc(st.info.model)}</b>, que não é o projeto aberto agora (${esc(S.valid.label)}). Grave no passo 3 se quiser atualizar.`);
   if (on && st.tele && st.tele.stopped)

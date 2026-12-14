@@ -326,7 +326,7 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         else:
             raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use analogica, digital ou bloco).")
     if len(plan.ain) > 4:
-        raise ConfigError("O STM32F4 le no maximo 4 entradas analogicas sincronizadas "
+        raise ConfigError("A placa le no maximo 4 entradas analogicas sincronizadas "
                           "(grupo injetado do ADC). Reduza para 4.")
 
     # ---- saidas para pinos

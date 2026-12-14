@@ -9,7 +9,8 @@ Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
 
 O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 
-Fase atual: motor validado + **interface gráfica**, placa **Nucleo-F401RE**.
+Fase atual: motor validado + **interface gráfica**. Placas: **Nucleo-F401RE** e
+**Blue Pill (STM32F103C8)** – esta ainda não testada na placa (veja abaixo).
 Testado na placa: Coder + C-Script juntos, e um buck médio em malha fechada
 (PI discreto + função de transferência discreta) gerado pelo Coder.
 
@@ -50,6 +51,33 @@ O projeto é salvo no mesmo `.json` usado pela linha de comando. A janela é uma
 página servida só para o próprio computador (127.0.0.1, com chave de acesso);
 o programa fecha sozinho quando a janela é fechada.
 
+## Placas
+
+| Placa | Núcleo | Gravação | Painel ao vivo |
+|---|---|---|---|
+| Nucleo-F401RE (`nucleo_f401re`) | Cortex-M4 84 MHz, com FPU | ST-LINK da própria placa (USB) | porta COM do ST-LINK |
+| Blue Pill (`bluepill_f103c8`) | Cortex-M3 72 MHz, **sem FPU** | ST-LINK V2 avulso nos pinos SWD | adaptador USB-serial no A9/A10 |
+
+### Blue Pill (STM32F103C8)
+
+- **Gravar:** ST-LINK V2 (o "pendrive") nos 4 pinos da ponta da placa:
+  3.3V, GND, DIO (SWDIO) e CLK (SWCLK). Os jumpers BOOT0 e BOOT1 ficam em 0.
+- **Painel ao vivo:** adaptador USB-serial de 3,3 V (CH340, CP2102, FT232):
+  RX do adaptador no **A9**, TX do adaptador no **A10**, GND com GND. Escolha a
+  porta COM do adaptador no passo 4.
+- **Pinos:** pelos nomes impressos na placa (`A0`, `B12`, `C13`...). Analógicos:
+  A0–A7, B0, B1. PWM: A8 (TIM1), A6, A7, B0, B1 (TIM3), B6–B9 (TIM4). A0–A3 são do
+  TIM2, que marca o tempo da tarefa, então não fazem PWM. Reservados: A9/A10
+  (serial), A11/A12 (USB da placa), A13/A14 (gravação). O LED é o C13.
+- **Sem FPU:** o código do PLECS é em `float`, e sem FPU cada conta é feita em
+  software, bem mais devagar que na F401. Funciona bem com controle e planta média
+  a 50–100 µs. Confira o **tempo de cálculo** no painel e aumente o período se
+  estourar.
+- O clock vem do cristal de 8 MHz da placa (72 MHz). Se o cristal não partir, o
+  LED pisca muito rápido e nada mais roda.
+- Placas com chip clone (CKS32, CS32, APM32) são aceitas na gravação: o ID do chip
+  não é conferido.
+
 ## Linha de comando
 
 ```powershell
@@ -61,10 +89,12 @@ python plecs2mcu.py gravar   exemplos\dobra_tensao_f401.json  # gera, compila e 
 
 Ferramentas usadas (detectadas sozinhas):
 - compilador e OpenOCD do TSP STM32 do PLECS (`PLECS_TSP\tsp_stm32\bin`);
-- CMSIS do pacote `STM32Cube_FW_F4_*` em `%USERPROFILE%\STM32Cube\Repository`.
+- CMSIS do pacote `STM32Cube_FW_F4_*` (ou `_F1_*`, para a Blue Pill) em
+  `%USERPROFILE%\STM32Cube\Repository`.
 
 Outros caminhos podem ser informados no projeto em `"ferramentas"`
-(`gcc_bin`, `openocd_dir`, `cube_f4`).
+(`gcc_bin`, `openocd_dir`, `cube_f4`, `cube_f1`).
+A Blue Pill usa o CMSIS do pacote `STM32Cube_FW_F1_*`.
 
 ## Arquivo de projeto
 
@@ -109,7 +139,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 
 Pinos aceitam o nome do conector da placa (`A0`, `D7`) ou do MCU (`PA0`, `PA8`).
 
-## Como o firmware funciona (STM32F4)
+## Como o firmware funciona (STM32F4 e STM32F1)
 
 ```
 TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas analógicas)
@@ -150,6 +180,7 @@ p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
 p2m/toolchain.py          compilação e gravação
 boards/*.json             banco de placas
-families/stm32f4/         firmware da família (registradores, sem HAL)
+families/stm32f4/         firmware da família F4 (registradores, sem HAL)
+families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
 ```
