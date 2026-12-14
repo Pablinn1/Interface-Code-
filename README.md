@@ -137,6 +137,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`) |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
+| `sincronizar` | (numa saída `pwm`/`analogica` triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
 | `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco |
 | `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
@@ -166,6 +167,30 @@ TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas ana
   no painel). Na Blue Pill, piscando muito rápido logo ao ligar = o cristal não partiu.
 - Recepção serial por interrupção: comandos do painel não se perdem enquanto a
   placa envia telemetria ou uma captura.
+
+### ADC sincronizado com o PWM
+
+Em conversores, ler a corrente ou a tensão no meio do pulso evita o ruído do
+chaveamento e dá direto o valor médio do ripple. Marque **ADC sincronizado** em uma
+saída PWM (no arquivo: `"sincronizar": "vale"` ou `"pico"`):
+
+```
+PWM (portadora triangular)  /\/\/\/\   vale = meio do pulso ligado, pico = meio do desligado
+TIM2 (tarefa)   escravo do timer do PWM: parte junto com ele, com a fase acertada
+ADC             disparado pelo TIM2: a leitura fica centrada no vale (ou no pico)
+```
+
+- Só vale com portadora **triangular**, e o período da tarefa precisa ser um número
+  inteiro de períodos do PWM (ex.: PWM 20 kHz com tarefa de 50 µs, 100 µs, 1 ms...).
+  A tela sugere frequências que servem quando não bate.
+- As entradas analógicas são lidas uma depois da outra (~3,2 µs cada no F401,
+  ~3,4 µs na Blue Pill). O disparo é adiantado para a janela de leitura ficar
+  centrada no ponto escolhido; o resumo mostra a faixa de duty em que ela fica
+  longe do chaveamento, e a tela avisa se o PWM for rápido demais para isso.
+- O novo duty, calculado logo após a leitura, entra no próximo pico ou vale da
+  portadora (preload).
+- Um PWM só por projeto comanda a tarefa (TIM1, TIM3 ou TIM4). Sem a opção, nada
+  muda: o TIM2 corre solto como antes.
 
 ## Macros do C-Script suportadas
 

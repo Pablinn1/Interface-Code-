@@ -66,6 +66,7 @@ class Plan:
     warnings: list = field(default_factory=list)
     led: str | None = None
     task_psc: int = 0              # prescaler do timer da tarefa (timer de 16 bits)
+    sync: dict | None = None       # tarefa e ADC comandados por um PWM (vale/pico)
 
 
 # ---------------------------------------------------------------- carga
@@ -401,6 +402,19 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
                                   "diferentes (o primeiro vira 0 % e o segundo 100 %).")
             plan.pwm.append(dict(pin=pin, sig=s, timer=info["timer"], ch=info["ch"],
                                  af=info["af"], lo=float(lo), hi=float(hi), fn=fn, freq=freq))
+            sync = o.get("sincronizar") or ""
+            if sync:
+                if sync not in SYNC_POINTS:
+                    raise ConfigError(f"{who}: sincronizar '{sync}' desconhecido. Use "
+                                      f"{' ou '.join(SYNC_POINTS)}.")
+                if not center:
+                    raise ConfigError(f"{who}: para sincronizar o ADC, use a portadora triangular "
+                                      "(com dente de serra nao ha um ponto fixo longe do chaveamento).")
+                if plan.sync:
+                    raise ConfigError(f"{who} ({pin}): so um PWM pode comandar a tarefa e o ADC; "
+                                      f"{plan.sync['who']} ({plan.sync['pin']}) ja faz isso.")
+                plan.sync = dict(timer=info["timer"], point=sync, parr=parr, who=who, pin=pin,
+                                 freq=freq)
         elif fn == "digital":
             plan.dout.append(dict(pin=pin, sig=s, thr=float(o.get("limiar", 0.5))))
         else:
@@ -409,11 +423,88 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
     for s in u:
         if s.flat not in fed:
             plan.warnings.append(f"entrada {s.name} nao esta ligada a nada: fica em 0.")
+    if plan.sync:
+        _apply_sync(plan, board, clk)
 
     plan.order = _exec_order(plan)
     led = board.get("led")
     plan.led = led if led and led not in used else None
     return plan
+
+
+SYNC_POINTS = ("vale", "pico")
+SYNC_DESC = {"vale": "no vale da portadora (meio do pulso ligado)",
+             "pico": "no pico da portadora (meio do pulso desligado)"}
+
+
+def _apply_sync(plan: Plan, board: dict, clk: float):
+    """Tarefa e ADC andando junto com um PWM de portadora triangular.
+
+    O timer da tarefa vira escravo do timer do PWM (parte no mesmo instante) e o periodo
+    da tarefa e um numero inteiro de periodos do PWM: toda amostra cai no mesmo ponto da
+    portadora (vale = contador em 0, pico = contador no topo), longe do chaveamento.
+    """
+    sy = plan.sync
+    who, tim = sy["who"], sy["timer"]
+    itr = board.get("task_timer_itr", {}).get(tim)
+    if itr is None:
+        ok = ", ".join(board.get("task_timer_itr", {})) or "nenhum"
+        raise ConfigError(f"{who}: nesta placa o {tim} nao consegue comandar o {board['task_timer']} "
+                          f"(timers que conseguem: {ok}). Use um pino de outro timer.")
+    psc1 = plan.task_psc + 1
+    task_ticks = (plan.task_arr + 1) * psc1        # periodo da tarefa em ciclos do timer
+    pwm_ticks = 2 * sy["parr"]                       # periodo do PWM triangular
+    if task_ticks % pwm_ticks:
+        ts_txt = f"{plan.ts * 1e3:g} ms" if plan.ts >= 1e-3 else f"{plan.ts * 1e6:g} us"
+        tp_us = pwm_ticks / clk * 1e6
+        # frequencias que cabem um numero inteiro de vezes no periodo (as mais proximas)
+        n0 = max(1, round(sy["freq"] * task_ticks / clk))
+        good = [clk * n / task_ticks for n in range(max(1, n0 - 5000), n0 + 5000)
+                if task_ticks % (2 * n) == 0 and 20 <= task_ticks // (2 * n) <= 65535]
+        good.sort(key=lambda f: abs(f - sy["freq"]))
+        sug = ", ".join(f"{f / 1e3:.4g} kHz" for f in sorted(good[:4], reverse=True)) or "nenhuma"
+        raise ConfigError(
+            f"{who}: para sincronizar, o periodo da tarefa ({ts_txt}) precisa ser um numero "
+            f"inteiro de periodos do PWM ({tp_us:.4g} us). Frequencias de PWM que servem com este "
+            f"periodo: {sug}. Ou use um periodo da tarefa multiplo de {tp_us:.4g} us.")
+    # As entradas analogicas sao lidas uma depois da outra; o disparo e adiantado para
+    # que a janela de leitura fique centrada no ponto escolhido (vale ou pico).
+    n_ain = len(plan.ain)
+    smp, conv = _adc_timing(board)
+    span = (n_ain - 1) * conv + smp if n_ain else 0.0
+    lead = round(span / 2 * clk)
+    point = 0 if sy["point"] == "vale" else sy["parr"]
+    off = (point - lead) % task_ticks            # ciclos do inicio ate o 1o disparo
+    k = round(off / psc1) % (plan.task_arr + 1)  # com prescaler: erro < 1 passo (desprezivel)
+    tp = pwm_ticks / clk
+    dlim = min(100.0, span / tp * 100)           # duty minimo (vale) para caber no pulso
+    sy.update(itr=int(itr), n=task_ticks // pwm_ticks,
+              cnt0=(plan.task_arr + 1 - k) % (plan.task_arr + 1),
+              n_ain=n_ain, span_us=span * 1e6, dlim=dlim)
+    if n_ain and span > tp / 4:
+        cond = (f"duty de pelo menos {dlim:.0f} %" if sy["point"] == "vale"
+                else f"duty de no maximo {100 - dlim:.0f} %")
+        what = (f"a entrada analogica leva {span * 1e6:.1f} us para ser lida" if n_ain == 1
+                else f"as {n_ain} entradas analogicas levam {span * 1e6:.1f} us para serem lidas")
+        plan.warnings.append(
+            f"{who}: {what} e o PWM tem periodo de "
+            f"{tp * 1e6:.1f} us: a leitura so fica longe do chaveamento com {cond}. "
+            + ("Use um PWM mais lento." if n_ain == 1
+               else "Use menos entradas analogicas ou um PWM mais lento."))
+
+
+def _adc_timing(board: dict) -> tuple[float, float]:
+    """(amostragem, conversao completa) de um canal, em segundos, como o firmware configura.
+
+    Tem de bater com P2M_ADC_SMP (emitter._clock_lines) e com o prescaler do ADC no firmware.
+    """
+    c = board["clock"]
+    apb2 = board["sysclk_mhz"] * 1e6 / c.get("apb2_div", 1)
+    if board.get("family") == "stm32f1":
+        f = apb2 / c["adc_div"]
+        return 28.5 / f, (28.5 + 12.5) / f      # SMP 28,5 ciclos + 12,5 de conversao
+    f = apb2 / 4                                 # F4: PCLK2/4
+    return 56 / f, (56 + 12) / f                 # SMP 56 ciclos + 12 de conversao
 
 
 MAX_PARAMS = 32

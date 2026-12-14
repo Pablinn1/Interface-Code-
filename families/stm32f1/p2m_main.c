@@ -5,6 +5,8 @@
  *   TIM2 (periodo Ts) --TRGO--> ADC1 grupo injetado (todas as entradas analogicas)
  *   --fim de conversao (JEOC)--> interrupcao: entradas -> blocos -> saidas
  * Sem entradas analogicas, a propria interrupcao do TIM2 dispara a tarefa.
+ * Com P2M_SYNC, o TIM2 anda junto com um PWM de portadora triangular: as
+ * amostras caem sempre no vale ou no pico da portadora (ADC sincronizado).
  *
  * Diferencas do F1: GPIO configurado por CRL/CRH (sem numero de AF; os pinos de
  * cada timer sao fixos), ADC com calibracao e prescaler no RCC, clock pelo
@@ -30,6 +32,9 @@ extern const char * const p2m_param_names[];
 
 #ifndef P2M_TASK_PSC
 #define P2M_TASK_PSC 0u
+#endif
+#ifndef P2M_SYNC
+#define P2M_SYNC 0              /* 1 = tarefa e ADC comandados por um PWM */
 #endif
 
 /* ---------------------------------------------------------------- estado */
@@ -422,6 +427,15 @@ static void task_timer_init(void)
     TIM2->CR2 = (2u << TIM_CR2_MMS_Pos);              /* TRGO = update */
     TIM2->EGR = TIM_EGR_UG;
     TIM2->SR = 0;
+#if P2M_SYNC
+    /* ADC sincronizado com o PWM: o TIM2 vira escravo do timer do PWM e so parte
+     * quando ele liga, no mesmo ciclo de clock (modo gatilho). Como o periodo da
+     * tarefa e um numero inteiro de periodos do PWM, toda amostra cai no mesmo ponto
+     * da portadora triangular (vale ou pico), longe das bordas de chaveamento. */
+    P2M_SYNC_TIM->CR2 = (P2M_SYNC_TIM->CR2 & ~TIM_CR2_MMS) | (1u << TIM_CR2_MMS_Pos);  /* TRGO = enable */
+    TIM2->SMCR = (P2M_SYNC_ITR << TIM_SMCR_TS_Pos) | (6u << TIM_SMCR_SMS_Pos);         /* gatilho     */
+    TIM2->CNT = P2M_SYNC_CNT0;                    /* fase: 0 = vale; senao, o pico */
+#endif
     if (P2M_NUM_AIN == 0) {
         TIM2->DIER = TIM_DIER_UIE;
         NVIC_SetPriority(TIM2_IRQn, 0);
@@ -431,9 +445,17 @@ static void task_timer_init(void)
 
 static void start_all(void)
 {
-    for (int k = 0; k < P2M_NUM_PWMTIM; k++)
+    for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
+#if P2M_SYNC
+        if (p2m_pwmtim[k].tim == P2M_SYNC_TIM) continue;    /* este liga por ultimo */
+#endif
         p2m_pwmtim[k].tim->CR1 |= TIM_CR1_CEN;
+    }
+#if P2M_SYNC
+    P2M_SYNC_TIM->CR1 |= TIM_CR1_CEN;             /* liga o PWM e, junto, o TIM2 */
+#else
     TIM2->CR1 |= TIM_CR1_CEN;
+#endif
 }
 
 /* ------------------------------------------------- protocolo serial

@@ -36,6 +36,7 @@
     "PA14": "SWCLK (gravacao)"
   },
   "task_timer": "TIM2",
+  "task_timer_itr": {"TIM1": 0, "TIM3": 2, "TIM4": 3},
   "task_timer_bits": 16,
   "pins_listed_only": true,
   "connectors": {

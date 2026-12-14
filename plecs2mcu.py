@@ -65,6 +65,10 @@ def cmd_projeto(path: Path, action: str):
               f"{p['freq']/1e3:g} kHz, faixa {p['lo']:g}..{p['hi']:g}")
     for d in plan.dout:
         print(f"  {d['sig'].name} -> {d['pin']:5s}   digital")
+    if plan.sync:
+        sy = plan.sync
+        print(f"Sincronia: tarefa e ADC comandados pelo PWM de {sy['pin']} ({sy['timer']}), "
+              f"amostra no {sy['point']}, 1 a cada {sy['n']} periodo(s) do PWM")
     for dst, src in plan.links:
         print(f"  {src.name} -> {dst.name}   (ligacao entre blocos)")
     for w in plan.warnings:

@@ -105,6 +105,16 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
     ]
     if plan.task_psc:
         lines.append(f"#define P2M_TASK_PSC {plan.task_psc}u   /* timer da tarefa de 16 bits */")
+    if plan.sync:
+        sy = plan.sync
+        lines += [
+            f"/* tarefa e ADC comandados pelo PWM de {sy['pin']} ({sy['timer']}), amostra no "
+            f"{sy['point']}, 1 a cada {sy['n']} periodo(s) do PWM */",
+            "#define P2M_SYNC 1",
+            f"#define P2M_SYNC_TIM {sy['timer']}",
+            f"#define P2M_SYNC_ITR {sy['itr']}u",
+            f"#define P2M_SYNC_CNT0 {sy['cnt0']}u",
+        ]
     if plan.led:
         lp, ln = _port_pin(plan.led)
         lines += ["#define P2M_HAS_LED 1", f"#define P2M_LED_PORT {lp}", f"#define P2M_LED_PIN {ln}u"]
@@ -120,7 +130,7 @@ def _clock_lines(fam: str, b: dict, c: dict, sysclk: int) -> list[str]:
         # HSE (cristal) x PLLMUL; ADC no maximo 14 MHz (prescaler no RCC)
         adcpre = {2: 0, 4: 1, 6: 2, 8: 3}[c["adc_div"]]
         return [
-            "#define P2M_ADC_SMP 3u   /* 28,5 ciclos de amostragem */",
+            "#define P2M_ADC_SMP 3u   /* 28,5 ciclos de amostragem */",  # mudou? ajuste generator._adc_timing
             f"#define P2M_SYSCLK_HZ {sysclk}u",
             f"#define P2M_FLASH_WS {c['flash_ws']}u",
             f"#define P2M_CFGR_CLOCK (RCC_CFGR_PLLSRC | ({c['pll_mul'] - 2}u << RCC_CFGR_PLLMULL_Pos) | "
@@ -129,7 +139,7 @@ def _clock_lines(fam: str, b: dict, c: dict, sysclk: int) -> list[str]:
         ]
     vos = 2 if b["sysclk_mhz"] <= 84 else 3
     return [
-        "#define P2M_ADC_SMP 3u   /* 56 ciclos de amostragem */",
+        "#define P2M_ADC_SMP 3u   /* 56 ciclos de amostragem */",  # mudou? ajuste generator._adc_timing
         f"#define P2M_SYSCLK_HZ {sysclk}u",
         f"#define P2M_PLL_M {c['pll_m']}u", f"#define P2M_PLL_N {c['pll_n']}u",
         f"#define P2M_PLL_P_BITS {_pll_p_bits(c['pll_p'])}u", f"#define P2M_PLL_Q {c['pll_q']}u",

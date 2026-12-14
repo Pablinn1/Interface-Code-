@@ -26,6 +26,7 @@
     "PA14": "SWCLK (gravacao)"
   },
   "task_timer": "TIM2",
+  "task_timer_itr": {"TIM1": 0, "TIM3": 2, "TIM4": 3},
   "connectors": {
     "A0": "PA0", "A1": "PA1", "A2": "PA4", "A3": "PB0", "A4": "PC1", "A5": "PC0",
     "D2": "PA10", "D3": "PB3", "D4": "PB5", "D5": "PB4", "D6": "PB10", "D7": "PA8",

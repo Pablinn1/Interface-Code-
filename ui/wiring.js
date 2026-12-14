@@ -6,7 +6,7 @@ const IN_FUNCS = [["nao", "Não usar (fica em 0)"], ["analogica", "Analógica (A
 const OUT_FUNCS = [["nao", "Não usar"], ["pwm", "PWM (duty)"], ["analogica", "Tensão média (PWM + RC)"], ["digital", "Digital (liga/desliga)"]];
 
 function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "" }; }
-function defOut() { return { funcao: "nao", pino: "", lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5 }; }
+function defOut() { return { funcao: "nao", pino: "", lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5, sincronizar: "" }; }
 
 /* ---- sinais de todos os blocos: chave unica "bloco.sinal" */
 function sigKey(b, local) { return `${b.name}.${local}`; }
@@ -128,8 +128,15 @@ function outOpts(key, c) {
       `<label class="field"><span>Portadora</span><select data-dir="out" data-sig="${esc(key)}" data-k="portadora">` +
       [["", `Padrão (${dport})`], ["triangular", "Triangular"], ["dente", "Dente de serra"]].map(([v, l]) =>
         `<option value="${v}"${c.portadora === v ? " selected" : ""}>${l}</option>`).join("") + "</select></label>" +
+      `<label class="field"><span>ADC sincronizado</span><select data-dir="out" data-sig="${esc(key)}" data-k="sincronizar">` +
+      [["", "Não"], ["vale", "Vale (pulso ligado)"], ["pico", "Pico (pulso desligado)"]].map(([v, l]) =>
+        `<option value="${v}"${(c.sincronizar || "") === v ? " selected" : ""}>${l}</option>`).join("") + "</select></label>" +
       `<span class="note">${an ? "Coloque um filtro RC no pino (ex.: 10 kΩ + 1 µF) para ver a tensão média."
-        : "duty = (valor − mín) / (máx − mín), limitado a 0..100 %."}</span>`;
+        : "duty = (valor − mín) / (máx − mín), limitado a 0..100 %."}` +
+      (c.sincronizar ? ` <b>ADC sincronizado:</b> as entradas analógicas são lidas sempre no ${c.sincronizar === "vale"
+        ? "meio do pulso ligado" : "meio do pulso desligado"}, longe do chaveamento. Precisa de portadora triangular ` +
+        "e de um período da tarefa múltiplo do período do PWM." : "") +
+      `</span>`;
   }
   if (c.funcao === "digital") return numField("out", key, "limiar", "Liga acima de", c.limiar, 0.5);
   return "";
@@ -257,6 +264,7 @@ function buildProject() {
       }
       o.freq_pwm = c.freq === "" ? 20000 : c.freq;
       if (c.portadora) o.portadora = c.portadora;
+      if (c.sincronizar) o.sincronizar = c.sincronizar;
     }
     proj.saidas.push(o);
   }
@@ -283,7 +291,8 @@ function applyIo(proj) {
     seen[o.sinal] = true;
     const f = o.faixa || ["", ""];
     Object.assign(c, { funcao: o.funcao || "pwm", pino: pinIn(o.pino), lo: f[0], hi: f[1],
-      freq: o.freq_pwm ?? 20000, portadora: o.portadora || "", limiar: o.limiar ?? 0.5 });
+      freq: o.freq_pwm ?? 20000, portadora: o.portadora || "", limiar: o.limiar ?? 0.5,
+      sincronizar: o.sincronizar || "" });
   }
   S.ioDropped = dropped;
   S.ts = proj.periodo || null;

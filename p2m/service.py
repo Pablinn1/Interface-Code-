@@ -6,7 +6,8 @@ from pathlib import Path
 
 from .coder_reader import find_codegen_folder, read_coder_folder
 from .emitter import emit
-from .generator import (ROOT, ConfigError, Plan, _cs_names, block_specs, load_board, make_plan,
+from .generator import (ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, block_specs, load_board,
+                        make_plan,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
 
@@ -143,9 +144,19 @@ def plan_summary(plan: Plan) -> dict:
                          desc="ligação entre blocos"))
     for p in plan.pwm:
         kind = "tensão média (PWM + RC)" if p["fn"] == "analogica" else "PWM"
-        rows.append(dict(sig=p["sig"].name, pin=p["pin"], dir="out",
-                         desc=f"{kind}, {p['timer']} CH{p['ch']}, {p['freq']/1e3:g} kHz, "
-                              f"faixa {p['lo']:g}..{p['hi']:g}"))
+        desc = (f"{kind}, {p['timer']} CH{p['ch']}, {p['freq']/1e3:g} kHz, "
+                f"faixa {p['lo']:g}..{p['hi']:g}")
+        sy = plan.sync
+        if sy and sy["pin"] == p["pin"]:
+            desc += (f"; comanda a tarefa e o ADC: amostra {SYNC_DESC[sy['point']]}"
+                     + (f", 1 a cada {sy['n']} períodos" if sy["n"] > 1 else ", todo período"))
+            if sy["n_ain"]:
+                lim = (f"duty ≥ {sy['dlim']:.0f} %" if sy["point"] == "vale"
+                       else f"duty ≤ {100 - sy['dlim']:.0f} %")
+                desc += ((f"; a leitura leva {sy['span_us']:.1f} µs, centrada" if sy["n_ain"] == 1 else
+                          f"; as {sy['n_ain']} leituras levam {sy['span_us']:.1f} µs, centradas")
+                         + f" no {sy['point']}, longe do chaveamento com {lim}")
+        rows.append(dict(sig=p["sig"].name, pin=p["pin"], dir="out", desc=desc))
     for d in plan.dout:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="out",
                          desc=f"saída digital (liga acima de {d['thr']:g})"))
