@@ -10,7 +10,11 @@ Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
 O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 
 Fase atual: motor validado + **interface gráfica**, placa **Nucleo-F401RE**.
-O firmware com blocos/Coder compila, mas ainda não foi testado na placa.
+Testado na placa: Coder + C-Script juntos, e um buck médio em malha fechada
+(PI discreto + função de transferência discreta) gerado pelo Coder.
+
+Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
+sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
 
 ## Interface
 

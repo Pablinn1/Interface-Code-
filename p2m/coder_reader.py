@@ -85,6 +85,47 @@ def _parse_struct(header: str, base: str, kind: str) -> list[CoderPort]:
     return out
 
 
+def _library_block_names(folder: Path) -> set[str] | None:
+    """Nomes dos blocos de biblioteca (Type Reference) no .plecs ao lado da pasta *_codegen."""
+    if not folder.name.endswith("_codegen"):
+        return None
+    model = folder.with_name(folder.name[: -len("_codegen")] + ".plecs")
+    if not model.is_file():
+        return None
+    txt = _read(model)
+    return set(re.findall(r"Type\s+Reference\s*\n(?:[^\n]*\n){0,3}?\s*Name\s+\"([^\"]*)\"", txt))
+
+
+def _unconnected_blocks(code: str, library: set[str] | None) -> list[str]:
+    """Blocos com entrada sem fio: o PLECS escreve <base>_UNCONNECTED (= 0) no lugar dela.
+
+    Blocos da biblioteca (ex.: Discrete PID como PI) usam isso por dentro para os termos
+    desligados; isso e normal e fica de fora."""
+    found: list[str] = []
+    for hit in re.finditer(r"\b\w+_UNCONNECTED\b", code):
+        line_start = code.rfind("\n", 0, hit.start()) + 1
+        if code.startswith("#define", line_start):
+            continue
+        # o comentario logo antes do uso diz qual bloco e: /* Tipo : 'Sub/Bloco' ... */
+        start = code.rfind("/*", 0, hit.start())
+        comment = code[start: code.find("*/", start)] if start >= 0 else ""
+        paths = re.findall(r":\s*'([^']+)'", comment)
+        if not paths:
+            name = "(bloco nao identificado)"
+        else:
+            parts = paths[0].split("/")
+            inner = parts[1:-1]                      # subsistemas por onde o bloco passa
+            if library is not None:
+                if any(p in library for p in inner):
+                    continue
+            elif inner:                              # sem o .plecs: so o nivel de cima
+                continue
+            name = paths[0].replace("\\n", " ")
+        if name not in found:
+            found.append(name)
+    return found
+
+
 def read_coder_folder(folder: str | Path) -> CoderModel:
     folder = Path(folder)
     m = CoderModel(folder=folder)
@@ -135,6 +176,10 @@ def read_coder_folder(folder: str | Path) -> CoderModel:
                           "Generic. No PLECS: Coder > Coder options > Target: Generic.")
     if not m.outputs:
         m.problems.append("o subsistema nao tem saidas (Signal Outport): nada a enviar a placa")
+    loose = _unconnected_blocks(all_c, _library_block_names(folder))
+    if loose:
+        m.problems.append("aviso: ha entrada de bloco desligada no modelo do PLECS (fio solto); "
+                          "o PLECS usa 0 no lugar dela. Confira: " + ", ".join(loose) + ".")
     if m.float_type == "double":
         m.problems.append("aviso: o codigo usa double, que e lento no Cortex-M4. No PLECS, "
                           "escolha ponto flutuante 'float' nas opcoes do Coder.")
