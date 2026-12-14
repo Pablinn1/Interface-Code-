@@ -135,8 +135,13 @@ def plan_summary(plan: Plan) -> dict:
     b = plan.board
     rows = []
     for a in plan.ain:
-        rows.append(dict(sig=a["sig"].name, pin=a["pin"], dir="in",
-                         desc=f"ADC canal {a['ch']}, escala {a['scale']:g}, offset {a['offset']:g}"))
+        desc = f"ADC canal {a['ch']}, escala {a['scale']:g}, offset {a['offset']:g}"
+        lo, hi = a.get("lim_lo"), a.get("lim_hi")
+        if lo is not None or hi is not None:
+            desc += ("; protege: para tudo " +
+                     " ou ".join(x for x in (f"abaixo de {lo:g}" if lo is not None else "",
+                                             f"acima de {hi:g}" if hi is not None else "") if x))
+        rows.append(dict(sig=a["sig"].name, pin=a["pin"], dir="in", desc=desc))
     for d in plan.din:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital"))
     for dst, src in plan.links:
@@ -164,7 +169,8 @@ def plan_summary(plan: Plan) -> dict:
     order = [plan.blocks[k].name for k in plan.order]
     return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,
-                rows=rows, warnings=list(plan.warnings), led=plan.led)
+                rows=rows, warnings=list(plan.warnings), led=plan.led,
+                auto_arm=plan.auto_arm, button=plan.button)
 
 
 # --------------------------------------------------------- blocos (tela)

@@ -8,7 +8,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const S = {
   boards: [], board: null, blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, step: 1,
   inCfg: {}, outCfg: {}, ts: null,
-  opts: { float: true, stop: true, out: "" },
+  opts: { float: true, stop: true, out: "", arm: false },
   valid: null, validErr: null, job: null, codeTab: null,
 };
 
@@ -208,7 +208,7 @@ function renameBlock(newName) {
 /* -------------------------------------------------------------- projeto */
 function resetAll() {
   Object.assign(S, { blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, inCfg: {}, outCfg: {}, ts: null,
-    opts: { float: true, stop: true, out: "" }, valid: null, validErr: null, job: null });
+    opts: { float: true, stop: true, out: "", arm: false }, valid: null, validErr: null, job: null });
   $("#modelPath").value = ""; $("#modelMsg").innerHTML = ""; $("#coderMsg").innerHTML = ""; $("#jobBox").innerHTML = "";
 }
 
@@ -293,6 +293,11 @@ function renderRunSummary() {
     ? `<tr><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="arrow">→</td><td><code>${r.sig}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
     : `<tr><td><code>${r.sig}</code></td><td class="arrow">→</td><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="hint">${esc(r.desc)}</td></tr>`).join("") + "</table>";
   if (v.warnings.length) h += msgBox("warn", "<b>Avisos:</b><ul>" + v.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>");
+  h += msgBox(v.auto_arm ? "warn" : "info", v.auto_arm
+    ? "<b>As saídas ligam sozinhas</b> assim que a placa é energizada (opção avançada do passo 2)."
+    : "<b>A placa parte desarmada:</b> saídas em 0 até você clicar em <b>Armar</b> no painel ao vivo. " +
+      "Armada pelo painel, ela desarma sozinha se o painel parar de responder" +
+      (v.button ? ` ou se o botão da placa (${esc(v.button)}) for apertado.` : "."));
   h += `<div class="hint" style="margin-top:8px">Código gerado em <code>${esc(v.out)}</code></div>`;
   $("#runSummary").innerHTML = h;
 }
@@ -393,6 +398,7 @@ function bind() {
   };
   $("#optFloat").onchange = e => { S.opts.float = e.target.checked; markDirty(); };
   $("#optStop").onchange = e => { S.opts.stop = e.target.checked; markDirty(); };
+  $("#optArm").onchange = e => { S.opts.arm = e.target.checked; markDirty(); scheduleValidate(); };
   $("#optOut").onchange = e => { S.opts.out = e.target.value.trim(); markDirty(); scheduleValidate(); };
   $("#btnBuild").onclick = () => run("compilar");
   $("#btnFlash").onclick = () => run("gravar");

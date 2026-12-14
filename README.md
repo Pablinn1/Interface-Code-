@@ -133,7 +133,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | `blocos` | lista de blocos: `tipo` `cscript` (`modelo` + `cscript` + `parametros`) ou `coder` (`pasta` do `*_codegen`) |
 | `sinal` | `bloco.porta` (nome da porta do Coder; no C-Script `u0`/`y0`, ou `u<terminal>.<índice>` com várias entradas ou vetores) |
 | entrada `bloco` | recebe a saída `origem` de outro bloco no mesmo período (sem pino) |
-| entrada `analogica` | ADC; o C-Script recebe `tensão_no_pino × escala + offset` (unidades reais) |
+| entrada `analogica` | ADC; o C-Script recebe `tensão_no_pino × escala + offset` (unidades reais); `limite` `[mín, máx]` (unidades reais, `null` = sem) para tudo se sair da faixa com a placa armada |
 | entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`) |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
@@ -143,6 +143,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
 | `forcar_float` | troca `double` por `float` (o FPU do Cortex-M4 só faz `float`); padrão `true` |
 | `parar_se_estourar` | desliga as saídas se o cálculo não couber no período; padrão `true` |
+| `armar_ao_ligar` | liga as saídas sozinha ao energizar (HIL, uso sem PC); padrão `false`: parte desarmada |
 
 Pinos aceitam o nome do conector da placa (`A0`, `D7`) ou do MCU (`PA0`, `PA8`).
 
@@ -162,11 +163,38 @@ TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas ana
 - **Telemetria e osciloscópio**: porta COM virtual do ST-LINK, 115200 baud (protocolo
   descrito em `families/stm32f4/p2m_main.c`). Exemplo de linha de telemetria (4 por segundo):
   `#T|125000|4.00000e-1|5.20000e-1|9.00000e0|0|0|1.23400e0,2.46800e0`
-- O LED da placa (se não estiver em uso) mostra o estado: **pisca devagar (1 Hz)** =
-  rodando; **pisca rápido (4 Hz)** = saídas desligadas por falha (o motivo aparece
-  no painel). Na Blue Pill, piscando muito rápido logo ao ligar = o cristal não partiu.
+- O LED da placa (se não estiver em uso) mostra o estado: **aceso fixo** = armada
+  (saídas ligadas); **pisca devagar (1 Hz)** = desarmada; **pisca rápido (4 Hz)** =
+  parada por falha (o motivo aparece no painel). Na Blue Pill, piscando muito rápido
+  logo ao ligar = o cristal não partiu.
 - Recepção serial por interrupção: comandos do painel não se perdem enquanto a
   placa envia telemetria ou uma captura.
+
+### Segurança (armar, desarmar, falhas)
+
+A placa **parte desarmada**: pinos de PWM em 0 (saída comum, não ficam soltos),
+saídas digitais em 0 e os blocos parados. As entradas continuam sendo lidas, então dá
+para conferir os sensores no painel antes de ligar. **Armar** (painel ao vivo) reinicia
+os blocos do estado inicial e liga as saídas.
+
+| Evento | O que acontece |
+|---|---|
+| botão **Desarmar** | saídas em 0; pode armar de novo |
+| painel 1 s sem responder (cabo, PC travado, programa fechado) | desarma (só quando foi armada pelo painel) |
+| botão azul da Nucleo (B1, PC13), se o pino estiver livre | desarma |
+| entrada analógica fora do `limite` | **para** até reiniciar (o painel mostra a entrada e o valor) |
+| estouro de tempo, `SetErrorMessage`, erro do Coder | **para** até reiniciar |
+| falha grave do processador (HardFault: ponteiro inválido, pilha estourada) | **para** na hora e avisa o painel |
+| a tarefa deixa de rodar (travou) | o **watchdog** (IWDG, ~3 períodos, no mínimo 0,25 s) reinicia a placa, que volta **parada** e avisa |
+
+"Parada" só sai com **Reiniciar placa** no painel (ou o botão RESET). Com a opção
+`armar_ao_ligar`, a placa arma sozinha ao energizar e não exige o painel (para HIL);
+não use com conversor de potência de verdade.
+
+Os limites são checados a cada período (a resposta leva até um período da tarefa):
+servem de última linha de defesa, não substituem proteção por hardware. Durante o
+reset e a gravação os pinos ficam soltos por alguns milissegundos: ponha um resistor
+de pull-down (ex.: 10 kΩ) na entrada do driver de gate.
 
 ### ADC sincronizado com o PWM
 

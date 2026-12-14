@@ -93,6 +93,7 @@
           <summary>Opções avançadas</summary>
           <label class="check"><input type="checkbox" id="optFloat"> Trocar <code>double</code> por <code>float</code> (o FPU do Cortex-M4 só acelera float) — recomendado</label>
           <label class="check"><input type="checkbox" id="optStop"> Desligar as saídas se o cálculo não couber no período — recomendado</label>
+          <label class="check"><input type="checkbox" id="optArm"> Ligar as saídas sozinha ao energizar, sem armar pelo painel (para HIL ou uso sem PC). Deixe desmarcado com conversor de potência de verdade.</label>
           <label class="field wide"><span>Pasta do código gerado (relativa ao projeto)</span><input id="optOut" spellcheck="false"></label>
         </details>
       </div>
@@ -125,6 +126,7 @@
       </div>
       <div id="liveMsg"></div>
       <div id="liveBody">
+        <div id="armBar" class="armbar"></div>
         <div class="summary-grid" id="liveStats"></div>
 
         <h2>Osciloscópio <small>sinais dos blocos, amostrados a cada período da tarefa</small></h2>

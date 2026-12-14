@@ -5,7 +5,7 @@ const IN_FUNCS = [["nao", "Não usar (fica em 0)"], ["analogica", "Analógica (A
   ["bloco", "Saída de outro bloco"]];
 const OUT_FUNCS = [["nao", "Não usar"], ["pwm", "PWM (duty)"], ["analogica", "Tensão média (PWM + RC)"], ["digital", "Digital (liga/desliga)"]];
 
-function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "" }; }
+function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "", lim_lo: "", lim_hi: "" }; }
 function defOut() { return { funcao: "nao", pino: "", lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5, sincronizar: "" }; }
 
 /* ---- sinais de todos os blocos: chave unica "bloco.sinal" */
@@ -106,7 +106,10 @@ function numField(dir, key, k, label, val, ph = "", step = "any") {
 function inOpts(key, c) {
   if (c.funcao === "analogica") {
     return numField("in", key, "escala", "Escala", c.escala) + numField("in", key, "offset", "Offset", c.offset) +
-      `<span class="note">O bloco recebe <b>tensão × escala + offset</b>. Faixa do pino: 0 a ${S.board.vref} V.</span>`;
+      numField("in", key, "lim_lo", "Proteção: para abaixo de", c.lim_lo, "sem limite") +
+      numField("in", key, "lim_hi", "Proteção: para acima de", c.lim_hi, "sem limite") +
+      `<span class="note">O bloco recebe <b>tensão × escala + offset</b>. Faixa do pino: 0 a ${S.board.vref} V.` +
+      ` Com a placa armada, um valor fora da proteção (já em unidades reais) desliga tudo até reiniciar.</span>`;
   }
   if (c.funcao === "digital") {
     return `<label class="field"><span>Resistor interno</span><select data-dir="in" data-sig="${esc(key)}" data-k="resistor">` +
@@ -200,6 +203,7 @@ function renderWiring() {
   renderPinMap();
   $("#optFloat").checked = S.opts.float;
   $("#optStop").checked = S.opts.stop;
+  $("#optArm").checked = !!S.opts.arm;
   $("#optOut").value = S.opts.out;
 }
 
@@ -247,7 +251,11 @@ function buildProject() {
     if (c.funcao === "bloco") e.origem = c.origem;
     else {
       e.pino = c.pino ? pinOut(c.pino) : "";
-      if (c.funcao === "analogica") { e.escala = c.escala === "" ? 1 : c.escala; e.offset = c.offset === "" ? 0 : c.offset; }
+      if (c.funcao === "analogica") {
+        e.escala = c.escala === "" ? 1 : c.escala; e.offset = c.offset === "" ? 0 : c.offset;
+        if (c.lim_lo !== "" || c.lim_hi !== "")
+          e.limite = [c.lim_lo === "" ? null : c.lim_lo, c.lim_hi === "" ? null : c.lim_hi];
+      }
       else { e.invertido = !!c.invertido; e.resistor = c.resistor; }
     }
     proj.entradas.push(e);
@@ -271,6 +279,7 @@ function buildProject() {
   if (S.ts) proj.periodo = S.ts;
   proj.forcar_float = S.opts.float;
   proj.parar_se_estourar = S.opts.stop;
+  if (S.opts.arm) proj.armar_ao_ligar = true;
   if (S.opts.out) proj.saida = S.opts.out;
   return proj;
 }
@@ -281,7 +290,8 @@ function applyIo(proj) {
   for (const e of proj.entradas || []) {
     const c = S.inCfg[e.sinal]; if (!c) continue;
     Object.assign(c, { funcao: e.funcao || "analogica", pino: pinIn(e.pino), origem: e.origem || "",
-      escala: e.escala ?? 1, offset: e.offset ?? 0, invertido: !!e.invertido, resistor: e.resistor || "nenhum" });
+      escala: e.escala ?? 1, offset: e.offset ?? 0, invertido: !!e.invertido, resistor: e.resistor || "nenhum",
+      lim_lo: e.limite && e.limite[0] !== null ? e.limite[0] : "", lim_hi: e.limite && e.limite[1] !== null ? e.limite[1] : "" });
   }
   const seen = {}, dropped = [];
   for (const o of proj.saidas || []) {
@@ -296,7 +306,8 @@ function applyIo(proj) {
   }
   S.ioDropped = dropped;
   S.ts = proj.periodo || null;
-  S.opts = { float: proj.forcar_float !== false, stop: proj.parar_se_estourar !== false, out: proj.saida || "" };
+  S.opts = { float: proj.forcar_float !== false, stop: proj.parar_se_estourar !== false, out: proj.saida || "",
+    arm: !!proj.armar_ao_ligar };
 }
 
 /* ---------------------------------------------------------- validacao */

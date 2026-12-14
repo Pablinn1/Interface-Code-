@@ -318,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             try:   # o simulador imita os sinais do projeto aberto
                 plan = make_plan(req["project"], project_dir(req))
                 sim = dict(names=[s.name for s in plan.u + plan.y], ts=plan.ts,
-                           label=plan.label, nu=len(plan.u),
+                           label=plan.label, nu=len(plan.u), auto_arm=plan.auto_arm,
                            params=[(q["name"], q["value"]) for q in tunable_params(plan)])
             except Exception:
                 sim = None
@@ -359,6 +359,20 @@ class Handler(BaseHTTPRequestHandler):
     def api_scope_cancel(self, req):
         self._cmd("X")
         LINK.armed = False
+        return dict(ok=True)
+
+    def api_arm(self, req):
+        """Liga as saidas. Os blocos recomecam do estado inicial."""
+        self._cmd("A")
+        return dict(ok=True)
+
+    def api_disarm(self, req):
+        self._cmd("D")
+        return dict(ok=True)
+
+    def api_reboot(self, req):
+        """Reinicia a placa (sai de uma parada por falha). Volta desarmada."""
+        self._cmd("Z")
         return dict(ok=True)
 
     def api_reset_max(self, req):

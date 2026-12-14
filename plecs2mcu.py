@@ -56,7 +56,12 @@ def cmd_projeto(path: Path, action: str):
     print(f"Placa    : {b['name']} ({b['sysclk_mhz']} MHz)")
     print(f"Periodo  : {plan.ts*1e6:g} us  ({1/plan.ts/1e3:g} kHz)")
     for a in plan.ain:
-        print(f"  {a['pin']:5s} -> {a['sig'].name}   analogica, escala {a['scale']:g}, offset {a['offset']:g}")
+        lim = ""
+        if a.get("lim_lo") is not None or a.get("lim_hi") is not None:
+            lo = "-" if a.get("lim_lo") is None else f"{a['lim_lo']:g}"
+            hi = "-" if a.get("lim_hi") is None else f"{a['lim_hi']:g}"
+            lim = f", protecao {lo}..{hi}"
+        print(f"  {a['pin']:5s} -> {a['sig'].name}   analogica, escala {a['scale']:g}, offset {a['offset']:g}{lim}")
     for d in plan.din:
         print(f"  {d['pin']:5s} -> {d['sig'].name}   digital")
     for p in plan.pwm:
@@ -65,6 +70,9 @@ def cmd_projeto(path: Path, action: str):
               f"{p['freq']/1e3:g} kHz, faixa {p['lo']:g}..{p['hi']:g}")
     for d in plan.dout:
         print(f"  {d['sig'].name} -> {d['pin']:5s}   digital")
+    print("Saidas   : " + ("armam sozinhas ao ligar" if plan.auto_arm
+                           else "partem desarmadas (arme pelo painel ao vivo)")
+          + (f"; o botao {plan.button} desarma" if plan.button else ""))
     if plan.sync:
         sy = plan.sync
         print(f"Sincronia: tarefa e ADC comandados pelo PWM de {sy['pin']} ({sy['timer']}), "

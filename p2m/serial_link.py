@@ -82,7 +82,19 @@ class SerialLink:
         self.ser, self.port = ser, port
         self.thread = threading.Thread(target=self._reader, args=(ser,), daemon=True)
         self.thread.start()
+        threading.Thread(target=self._beat, args=(ser,), daemon=True).start()
         self.send("I")
+
+    def _beat(self, ser):
+        """Sinal de vida: armada pelo painel, a placa desarma se ficar 1 s sem receber nada
+        (cabo solto, PC travado ou programa fechado)."""
+        while self.ser is ser:
+            time.sleep(0.3)
+            try:
+                with self.lock:
+                    ser.write(b"H\n")
+            except Exception:
+                pass
 
     def disconnect(self):
         ser, self.ser, self.port = self.ser, None, None
@@ -151,7 +163,10 @@ class SerialLink:
             try:
                 self.tele = dict(count=int(f[1]), calc=float(f[2]), calc_max=float(f[3]),
                                  occ=float(f[4]), overruns=int(f[5]), stopped=f[6] == "1",
-                                 values=_floats(f[7]) if f[7] else [])
+                                 values=_floats(f[7]) if f[7] else [],
+                                 # firmware antigo nao manda: None = sempre ligada
+                                 out=(f[8] == "1") if len(f) > 8 else None,
+                                 disarm_reason=(f[9] or None) if len(f) > 9 else None)
                 self.tele_at = time.time()
                 if not self.tele["stopped"]:
                     self.stop_reason = None
@@ -195,7 +210,7 @@ class FakeBoard:
     Com projeto: usa os nomes de sinais e o periodo dele; entradas sao senos, cada saida
     imita 2*entrada limitada a 0..3.3 V (so para testar a tela)."""
 
-    def __init__(self, names=None, ts=1e-4, label="C-Script", nu=None, params=None):
+    def __init__(self, names=None, ts=1e-4, label="C-Script", nu=None, params=None, auto_arm=False):
         self.buf = bytearray()
         self.cv = threading.Condition()
         self.t0 = time.time()
@@ -209,6 +224,10 @@ class FakeBoard:
         self.scope_req = None
         self.closed = False
         self.params = [[str(n).replace(",", "_").replace("|", "_"), float(v)] for n, v in (params or [])]
+        self.out = bool(auto_arm)       # armada (saidas ligadas)
+        self.by_host = False
+        self.reason = ""
+        self.last_rx = time.time()
         self._push(b"\n[p2m] Simulador em PC\n")
         self._info()
         threading.Thread(target=self._run, daemon=True).start()
@@ -242,8 +261,14 @@ class FakeBoard:
             t = time.time() - self.t0
             calc = 0.5 + random.random() * 0.05
             self.calc_max = max(self.calc_max, calc)
-            v = ",".join(f"{x:.5e}" for x in self._sig(t))
-            self._push(f"#T|{int(t / self.ts)}|{calc:.5e}|{self.calc_max:.5e}|5.2|0|0|{v}\n".encode())
+            if self.out and self.by_host and time.time() - self.last_rx > 1.0:
+                self.out, self.reason = False, "o painel parou de responder (cabo solto, PC ou programa fechado)"
+            sig = self._sig(t)
+            if not self.out:                 # desarmada: so le as entradas; saidas em 0
+                sig = sig[:self.nu] + [0.0] * (self.chn - self.nu)
+            v = ",".join(f"{x:.5e}" for x in sig)
+            self._push(f"#T|{int(t / self.ts)}|{calc:.5e}|{self.calc_max:.5e}|5.2|0|0|{v}|"
+                       f"{int(self.out)}|{'' if self.out else self.reason}\n".encode())
             req = self.scope_req
             if req and self._capture(*req) and self.scope_req is req:
                 self.scope_req = None
@@ -269,11 +294,23 @@ class FakeBoard:
 
     # -- interface parecida com serial.Serial
     def write(self, b: bytes):
+        self.last_rx = time.time()
         for cmd in b.decode().split("\n"):
             p = cmd.split()
             if not p:
                 continue
-            if p[0] == "I":
+            if p[0] == "A":
+                if not self.out:
+                    self.out, self.by_host, self.reason = True, True, ""
+            elif p[0] == "D":
+                if self.out:
+                    self.out, self.reason = False, "desarmada pelo painel"
+            elif p[0] == "Z":
+                self.out, self.by_host, self.reason = False, False, ""
+                self.t0 = time.time()
+                self._push(b"\n[p2m] Simulador em PC\n")
+                self._info()
+            elif p[0] == "I":
                 self._info()
             elif p[0] == "R":
                 self.calc_max = 0.0

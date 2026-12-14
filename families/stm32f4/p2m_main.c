@@ -8,6 +8,13 @@
  * Com P2M_SYNC, o TIM2 anda junto com um PWM de portadora triangular: as
  * amostras caem sempre no vale ou no pico da portadora (ADC sincronizado).
  *
+ * Seguranca: a placa parte DESARMADA (saidas em 0, blocos parados) e so liga as
+ * saidas com o comando A do painel (ou sozinha, com P2M_AUTO_ARM). Desarma se o
+ * painel parar de mandar sinal de vida, se o botao da placa for apertado ou com o
+ * comando D. Para de vez (ate reiniciar) em estouro de tempo, erro dos blocos,
+ * entrada fora do limite de protecao, falha grave do processador (HardFault) ou
+ * reinicio pelo watchdog (IWDG, que reinicia a placa se a tarefa travar).
+ *
  * Os novos duties sao escritos com preload: entram no proximo periodo do PWM,
  * sem glitch. Estouro de tempo (tarefa nao terminou antes do proximo periodo)
  * desliga as saidas (estado seguro) se P2M_ON_OVERRUN_STOP = 1.
@@ -35,14 +42,35 @@ extern const char * const p2m_param_names[];
 #ifndef P2M_SYNC
 #define P2M_SYNC 0              /* 1 = tarefa e ADC comandados por um PWM */
 #endif
+#ifndef P2M_AUTO_ARM
+#define P2M_AUTO_ARM 0          /* 1 = arma sozinha ao ligar (sem painel) */
+#endif
+#ifndef P2M_HAS_BUTTON
+#define P2M_HAS_BUTTON 0        /* 1 = botao da placa desarma */
+#endif
+#ifndef P2M_LED_ACTIVE_LOW
+#define P2M_LED_ACTIVE_LOW 0
+#endif
+#ifndef P2M_WDG_PR
+#define P2M_WDG_PR 2u           /* LSI / 16 */
+#define P2M_WDG_RLR 500u
+#endif
+#define WDG_KICK() (IWDG->KR = 0xAAAAu)          /* alimenta o watchdog */
 
 /* ---------------------------------------------------------------- estado */
 static volatile uint32_t task_count;
 static volatile uint32_t calc_cyc_last, calc_cyc_max;     /* so o C-Script     */
 static volatile uint32_t occ_cnt_max;                     /* desde o disparo    */
 static volatile uint32_t overruns;
-static volatile int stopped;
+static volatile int stopped;                              /* falha: ate reiniciar */
 static const char * volatile stop_reason;
+static volatile int stop_sig = -1;                        /* entrada fora do limite */
+static volatile float stop_val;
+static volatile int armed;                                /* saidas ligadas       */
+static volatile int armed_by_host;                        /* exige sinal de vida  */
+static const char * volatile disarm_reason;
+static uint64_t steps;                                    /* passos desde que armou */
+static uint32_t t_rx;                                     /* ultimo byte do PC (DWT) */
 
 /* ------------------------------------------------------------ utilidades */
 static void gpio_mode(GPIO_TypeDef *p, uint32_t pin, uint32_t mode, uint32_t af)
@@ -74,6 +102,36 @@ static void tim_clock_enable(TIM_TypeDef *t)
 static volatile uint32_t *tim_ccr(TIM_TypeDef *t, uint32_t ch)
 {
     return &t->CCR1 + (ch - 1u);
+}
+
+/* pino de PWM fora do timer: saida comum em 0 (desarmada/falha) ou de volta ao timer */
+static void pin_low(GPIO_TypeDef *p, uint32_t pin)
+{
+    p->BSRR = 1u << (pin + 16u);                 /* primeiro o nivel 0, depois o modo */
+    gpio_mode(p, pin, 1u, 0u);
+}
+
+static void pin_pwm(const p2m_pwm_t *o)
+{
+    gpio_mode(o->port, o->pin, 2u, o->af);
+}
+
+#if P2M_HAS_BUTTON
+static void pin_in_pullup(GPIO_TypeDef *p, uint32_t pin)
+{
+    gpio_mode(p, pin, 0u, 0u);
+    gpio_pull(p, pin, 1u);
+}
+#endif
+
+static void led_set(int on)
+{
+#if P2M_HAS_LED
+    P2M_LED_PORT->BSRR = ((on != 0) ^ P2M_LED_ACTIVE_LOW) ? (1u << P2M_LED_PIN)
+                                                          : (1u << (P2M_LED_PIN + 16u));
+#else
+    (void)on;
+#endif
 }
 
 /* ------------------------------------------------------------------ clock */
@@ -143,7 +201,8 @@ void P2M_UART_IRQHandler(void)
 
 static void uart_putc(char c)
 {
-    while (!(P2M_UART->SR & USART_SR_TXE)) { }
+    while (!(P2M_UART->SR & USART_SR_TXE))
+        if (stopped) WDG_KICK();         /* parada, a tarefa nao alimenta mais o watchdog */
     P2M_UART->DR = (uint8_t)c;
 }
 
@@ -203,21 +262,64 @@ static void outputs_write(void)
     }
 }
 
-static void safe_stop(const char *why)
+/* estado seguro: pinos de PWM viram saida comum em 0 (nada de pino solto na entrada
+ * do driver), duties zerados e saidas digitais em 0. Os timers continuam contando. */
+static void outputs_off(void)
 {
-    __disable_irq();
-    stopped = 1;
-    stop_reason = why;
-    TIM2->CR1 &= ~TIM_CR1_CEN;
-    for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
-        TIM_TypeDef *t = p2m_pwmtim[k].tim;
-        t->CCR1 = t->CCR2 = t->CCR3 = t->CCR4 = 0;
-        t->EGR = TIM_EGR_UG;
-        if (t == TIM1) t->BDTR &= ~TIM_BDTR_MOE;   /* pinos em alta impedancia */
-        t->CCER = 0;
+    for (int k = 0; k < P2M_NUM_PWM; k++) {
+        const p2m_pwm_t *o = &p2m_pwm[k];
+        pin_low(o->port, o->pin);
+        *tim_ccr(o->tim, o->ch) = 0;
     }
     for (int k = 0; k < P2M_NUM_DOUT; k++)
         p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
+}
+
+static void outputs_on(void)         /* devolve os pinos aos timers (duty 0 ate a tarefa escrever) */
+{
+    for (int k = 0; k < P2M_NUM_PWM; k++)
+        pin_pwm(&p2m_pwm[k]);
+}
+
+static void disarm(const char *why)  /* desliga as saidas; pode armar de novo */
+{
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
+    if (armed) {
+        armed = 0;
+        outputs_off();
+        disarm_reason = why;
+    }
+    __set_PRIMASK(pm);
+}
+
+static void safe_stop(const char *why)   /* falha: saidas desligadas ate reiniciar */
+{
+    uint32_t pm = __get_PRIMASK();
+    __disable_irq();
+    if (!stopped) {                      /* guarda o primeiro motivo (a causa) */
+        stopped = 1;
+        stop_reason = why;
+    }
+    armed = 0;
+    TIM2->CR1 &= ~TIM_CR1_CEN;
+    outputs_off();
+    __set_PRIMASK(pm);
+}
+
+static void arm(int by_host)         /* liga as saidas; os blocos recomecam do inicio */
+{
+    if (stopped || armed) return;
+    p2m_model_start();               /* a tarefa nao roda os blocos enquanto desarmada */
+    __disable_irq();
+    if (stopped) { __enable_irq(); return; }   /* erro no inicio de um bloco ou falha agora */
+    steps = 0;
+    p2m_time = 0.0f;
+    armed_by_host = by_host;
+    t_rx = DWT->CYCCNT;
+    disarm_reason = 0;
+    outputs_on();
+    armed = 1;
     __enable_irq();
 }
 
@@ -290,16 +392,31 @@ static inline void task_step(void)
         p2m_u[d->u_index] = (float)(v ^ d->invert);
     }
 
-    uint32_t c0 = DWT->CYCCNT;
-    p2m_model_step();
-    uint32_t cyc = DWT->CYCCNT - c0;
-    static uint64_t steps;
-    p2m_time = (float)(++steps) * P2M_TS;
-
-    if (!stopped) outputs_write();
-
-    calc_cyc_last = cyc;
-    if (cyc > calc_cyc_max) calc_cyc_max = cyc;
+    if (armed) {
+        /* protecao: entrada analogica fora do limite desliga tudo antes de calcular */
+        for (int k = 0; k < P2M_NUM_AIN; k++) {
+            const p2m_ain_t *a = &p2m_ain[k];
+            float v = p2m_u[a->u_index];
+            if (v < a->lim_lo || v > a->lim_hi) {
+                if (!stopped) { stop_sig = a->u_index; stop_val = v; }
+                safe_stop("entrada fora do limite de protecao");
+                break;
+            }
+        }
+#if P2M_HAS_BUTTON
+        if (!((P2M_BUTTON_PORT->IDR >> P2M_BUTTON_PIN) & 1u))   /* apertado = 0 */
+            disarm("botao da placa apertado");
+#endif
+    }
+    if (armed) {                      /* desarmada: so le as entradas (painel e osciloscopio) */
+        uint32_t c0 = DWT->CYCCNT;
+        p2m_model_step();
+        uint32_t cyc = DWT->CYCCNT - c0;
+        p2m_time = (float)(++steps) * P2M_TS;
+        if (armed) outputs_write();   /* um bloco pode ter parado tudo (p2m_fault) */
+        calc_cyc_last = cyc;
+        if (cyc > calc_cyc_max) calc_cyc_max = cyc;
+    }
     uint32_t occ = TIM2->CNT;
     if (occ > occ_cnt_max) occ_cnt_max = occ;
     task_count++;
@@ -311,6 +428,7 @@ static inline void task_step(void)
         if (P2M_ON_OVERRUN_STOP)
             safe_stop("estouro de tempo: o C-Script nao coube no periodo");
     }
+    if (!stopped) WDG_KICK();         /* a tarefa esta viva */
 }
 
 void ADC_IRQHandler(void)
@@ -378,7 +496,7 @@ static void outputs_init(void)
         if (o->ch == 4u) t->CCMR2 = (t->CCMR2 & ~0xFF00u) | (oc << 8);
         *tim_ccr(t, o->ch) = 0;
         t->CCER |= 1u << (4u * (o->ch - 1u));
-        gpio_mode(o->port, o->pin, 2u, o->af);
+        pin_low(o->port, o->pin);                     /* desarmada: 0 ate armar */
     }
     for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
         TIM_TypeDef *t = p2m_pwmtim[k].tim;
@@ -434,8 +552,8 @@ static void start_all(void)
 /* ------------------------------------------------- protocolo serial
  * Placa -> PC (linhas de texto, campos separados por '|'):
  *   #INFO|modelo|placa|Ts|N|CH|NU|u0,u1,..,y0,..   identificacao
- *   #T|tarefas|calc_us|calc_max_us|ocup_max_%|estouros|parado|v0,v1,...
- *   #STOP|motivo
+ *   #T|tarefas|calc_us|calc_max_us|ocup_max_%|estouros|parado|v0,v1,...|armada|motivo
+ *   #STOP|motivo                         (parada por falha; so reiniciando)
  *   #SCOPE|N|CH|dt|pre  + N*CH float32 (little endian) + "\n#END\n"
  *   #PARAM|N|nome0,nome1,...|v0,v1,...             parametros ajustaveis
  * PC -> placa (uma letra + numeros, fim de linha '\n'):
@@ -443,6 +561,8 @@ static void start_all(void)
  *   S decim canal nivel borda pre   arma uma captura (canal -1 = sem gatilho)
  *   F  forca o disparo      X  cancela a captura
  *   P indice valor          muda um parametro ao vivo (responde #PARAM)
+ *   A  arma (liga as saidas)    D  desarma    Z  reinicia a placa
+ *   H  sinal de vida: armada pelo painel, desarma se ficar 1 s sem receber nada
  */
 #define P2M_NUM_SIG (P2M_NUM_U + P2M_NUM_Y)
 #define P2M_TELE_SIG (P2M_NUM_SIG < 16 ? P2M_NUM_SIG : 16)
@@ -488,10 +608,16 @@ static void telemetry(void)
         if (k) uart_putc(',');
         uart_putg(sig_value(k));
     }
+    uart_putc('|'); uart_putc(armed ? '1' : '0');
+    uart_putc('|'); if (!armed && disarm_reason) uart_puts(disarm_reason);
     uart_putc('\n');
     if (stopped) {
         uart_puts("#STOP|");
         uart_puts(stop_reason ? stop_reason : "?");
+        if (stop_sig >= 0) {
+            uart_puts(": "); uart_puts(p2m_u_names[stop_sig]);
+            uart_puts(" = "); uart_putg(stop_val);
+        }
         uart_putc('\n');
     }
 }
@@ -528,6 +654,10 @@ static void command(char *s)
         send_params();
         break;
     }
+    case 'A': arm(1); break;
+    case 'D': disarm("desarmada pelo painel"); break;
+    case 'H': break;                           /* sinal de vida (t_rx ja foi atualizado) */
+    case 'Z': NVIC_SystemReset(); break;
     case 'R': calc_cyc_max = 0; occ_cnt_max = 0; break;
     case 'F': scope_force = 1; break;
     case 'X': scope_state = SC_IDLE; break;
@@ -560,6 +690,7 @@ static void uart_poll_rx(void)
     static char line[64];
     static uint32_t len;
     while (rx_tail != rx_head) {
+        t_rx = DWT->CYCCNT;
         char c = (char)rx_buf[rx_tail];
         rx_tail = (rx_tail + 1u) % RX_SIZE;
         if (c == '\n' || c == '\r') {
@@ -569,6 +700,47 @@ static void uart_poll_rx(void)
             line[len++] = c;
         }
     }
+}
+
+/* ------------------------------------------------ falha grave do processador
+ * Ponteiro invalido, divisao proibida, pilha estourada... no codigo dos blocos.
+ * Desliga as saidas na hora e fica parada contando ao painel o que houve (Z
+ * reinicia). Se nem isso funcionar, o watchdog reinicia a placa desarmada. */
+void HardFault_Handler(void)
+{
+    __disable_irq();
+    TIM2->CR1 &= ~TIM_CR1_CEN;
+    outputs_off();
+    armed = 0;
+    stopped = 1;
+    stop_sig = -1;
+    stop_reason = "falha grave do processador (HardFault): ponteiro invalido, divisao "
+                  "ou pilha estourada no codigo dos blocos";
+    uint32_t t = DWT->CYCCNT - P2M_SYSCLK_HZ, t_led = t;
+    int led = 0;
+    for (;;) {
+        WDG_KICK();
+        uint32_t sr = P2M_UART->SR;
+        if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+            char c = (char)P2M_UART->DR;
+            if ((sr & USART_SR_RXNE) && c == 'Z') NVIC_SystemReset();
+            if ((sr & USART_SR_RXNE) && c == 'I') send_info();
+        }
+        if (DWT->CYCCNT - t >= P2M_SYSCLK_HZ / 4u) { t = DWT->CYCCNT; telemetry(); }
+        if (DWT->CYCCNT - t_led >= P2M_SYSCLK_HZ / 8u) { t_led = DWT->CYCCNT; led_set(led ^= 1); }
+    }
+}
+
+/* IWDG: se a tarefa deixar de rodar (travou, interrupcao perdida...), a placa
+ * reinicia com as saidas desligadas. Depois de ligado, nao desliga mais. */
+static void watchdog_init(void)
+{
+    IWDG->KR = 0xCCCCu;                       /* liga (e liga o oscilador LSI) */
+    IWDG->KR = 0x5555u;                       /* libera PR e RLR */
+    IWDG->PR = P2M_WDG_PR;                    /* ~3 periodos da tarefa, no minimo 0,25 s */
+    IWDG->RLR = P2M_WDG_RLR;
+    for (uint32_t n = 0; IWDG->SR && n < 1000000u; n++) { }
+    WDG_KICK();
 }
 
 /* --------------------------------------------------------------- main */
@@ -583,28 +755,42 @@ int main(void)
     send_info();
     send_params();
 
+    if (RCC->CSR & RCC_CSR_IWDGRSTF) {          /* a placa voltou de um travamento */
+        stopped = 1;
+        stop_reason = "a placa reiniciou pelo watchdog: a tarefa travou ou deixou de rodar";
+    }
+    RCC->CSR |= RCC_CSR_RMVF;                   /* limpa os motivos de reinicio */
+    watchdog_init();
+
     inputs_init();
     outputs_init();
     task_timer_init();
+#if P2M_HAS_BUTTON
+    pin_in_pullup(P2M_BUTTON_PORT, P2M_BUTTON_PIN);
+#endif
     p2m_model_start();
     if (!stopped) start_all();
+    if (P2M_AUTO_ARM) arm(0);
 
     uint32_t t_last = DWT->CYCCNT, t_led = t_last;
+    int led_on = 0;
     for (;;) {
         uart_poll_rx();
+        if (stopped) WDG_KICK();                /* parada: a tarefa nao alimenta mais */
+        if (armed && armed_by_host && DWT->CYCCNT - t_rx > P2M_SYSCLK_HZ)
+            disarm("o painel parou de responder (cabo solto, PC ou programa fechado)");
         if (scope_state == SC_DONE) scope_send();
         if (DWT->CYCCNT - t_last >= P2M_SYSCLK_HZ / 4u) {   /* 4 vezes por segundo */
             t_last = DWT->CYCCNT;
             telemetry();
         }
-#if P2M_HAS_LED
-        /* LED: pisca devagar (1 Hz) = rodando; pisca rapido (4 Hz) = parado por falha */
-        if (DWT->CYCCNT - t_led >= (stopped ? P2M_SYSCLK_HZ / 8u : P2M_SYSCLK_HZ / 2u)) {
+        /* LED: aceso fixo = armada (saidas ligadas); pisca devagar (1 Hz) = desarmada;
+         * pisca rapido (4 Hz) = parada por falha */
+        if (armed) {
+            led_set(led_on = 1);
+        } else if (DWT->CYCCNT - t_led >= (stopped ? P2M_SYSCLK_HZ / 8u : P2M_SYSCLK_HZ / 2u)) {
             t_led = DWT->CYCCNT;
-            P2M_LED_PORT->ODR ^= 1u << P2M_LED_PIN;
+            led_set(led_on ^= 1);
         }
-#else
-        (void)t_led;
-#endif
     }
 }

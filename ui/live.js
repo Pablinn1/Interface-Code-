@@ -87,11 +87,12 @@ function renderLive() {
   if (on && st.info && S.valid && st.info.model !== S.valid.label && st.port !== "SIMULADOR")
     msg += msgBox("info", `A placa está rodando <b>${esc(st.info.model)}</b>, que não é o projeto aberto agora (${esc(S.valid.label)}). Grave no passo 3 se quiser atualizar.`);
   if (on && st.tele && st.tele.stopped)
-    msg += msgBox("err", `<b>Saídas desligadas por segurança:</b> ${esc(st.stop_reason || "?")}. Aperte RESET na placa para recomeçar.`);
+    msg += msgBox("err", `<b>Saídas desligadas por segurança:</b> ${esc(st.stop_reason || "?")}. Corrija a causa e clique em <b>Reiniciar placa</b> (ou aperte RESET).`);
   $("#liveMsg").innerHTML = msg;
 
   $("#liveBody").style.display = on && st.info ? "" : "none";
   if (!(on && st.info)) return;
+  renderArm();
   renderStats();
   renderScopeControls();
   renderScopeState();
@@ -130,12 +131,43 @@ async function applyParam(i) {
   toast(`${L.st.params[i].name} = ${fmtV(v)} enviado à placa`);
 }
 
+/* ------------------------------------------------ armar / desarmar */
+function renderArm() {
+  const t = L.st.tele, bar = $("#armBar");
+  if (!t || t.out === null || t.out === undefined) { bar.innerHTML = ""; bar.className = "armbar"; return; }  /* firmware antigo */
+  let cls, state, why, btn;
+  if (t.stopped) {
+    cls = "fault"; state = "✖ PARADA POR FALHA"; why = "Saídas desligadas até reiniciar a placa.";
+    btn = `<button class="big" data-act="reboot">Reiniciar placa</button>`;
+  } else if (t.out) {
+    cls = "on"; state = "⚡ ARMADA"; why = "Saídas ligadas, blocos rodando.";
+    btn = `<button class="big danger" data-act="disarm">Desarmar</button>`;
+  } else {
+    cls = "off"; state = "○ Desarmada";
+    why = "Saídas em 0; as entradas continuam sendo lidas." + (t.disarm_reason ? ` Último desarme: ${t.disarm_reason}.` : "");
+    btn = `<button class="big primary" data-act="arm">Armar</button>`;
+  }
+  const key = cls + "|" + why;
+  if (bar.dataset.key === key) return;           /* nao recria o botao a cada leitura */
+  bar.dataset.key = key;
+  bar.className = "armbar " + cls;
+  bar.innerHTML = `<span class="state">${state}</span><span class="why">${esc(why)}</span>${btn}`;
+}
+
+async function armAction(act) {
+  if (act === "arm" && !confirm("Ligar as saídas da placa?\n\nOs blocos recomeçam do estado inicial. " +
+      "Se o painel parar de responder por 1 s, a placa desarma sozinha.")) return;
+  const r = await api(act);
+  if (r.error) { toast(r.error.message); return; }
+  toast(act === "arm" ? "Armando…" : act === "disarm" ? "Saídas desarmadas" : "Reiniciando a placa…");
+}
+
 function renderStats() {
   const t = L.st.tele, info = L.st.info;
   if (!t) { $("#liveStats").innerHTML = ""; return; }
   const tsUs = info.ts * 1e6;
   const tiles = [
-    ["Estado", t.stopped ? "✖ PARADO" : "● Rodando", t.stopped ? "saídas desligadas" : `há ${fmtT(t.count * info.ts)}`, t.stopped],
+    ["Tarefa", t.stopped ? "✖ PARADA" : "● Rodando", t.stopped ? "saídas desligadas" : `há ${fmtT(t.count * info.ts)}`, t.stopped],
     ["Cálculo dos blocos", fmt(t.calc) + " µs", `máx ${fmt(t.calc_max)} µs (${fmt(t.calc_max / tsUs * 100)} % do período)`, false],
     ["Ocupação máxima", fmt(t.occ) + " %", `do período de ${fmt(tsUs)} µs`, t.occ > 80],
     ["Estouros de tempo", String(t.overruns), t.overruns ? "o cálculo não coube no período" : "nenhum", t.overruns > 0],
@@ -358,6 +390,7 @@ function exportCsv() {
 function bindLive() {
   $("#btnPorts").onclick = refreshPorts;
   $("#btnConnect").onclick = toggleConnect;
+  $("#armBar").addEventListener("click", e => { const a = e.target.dataset.act; if (a) armAction(a); });
   $("#liveStats").addEventListener("click", e => { if (e.target.id === "btnResetMax") api("reset_max").then(() => toast("Máximos zerados")); });
   $("#scRun").onclick = async () => {
     if (L.running) { stopScope(); return; }

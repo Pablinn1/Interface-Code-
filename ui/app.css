@@ -145,6 +145,17 @@ table.sum td { padding: 7px 10px; border-bottom: 1px solid #eef1f4; }
 .pill.wait { background: var(--warn-soft); color: var(--warn); }
 .stat .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .stat.alarm { border-color: #f0bcbc; background: var(--err-soft); }
+.armbar { display: flex; align-items: center; gap: 14px; margin: 14px 0 0; padding: 12px 14px; border-radius: var(--radius); border: 2px solid var(--line); background: var(--panel); }
+.armbar:empty { display: none; }
+.armbar .state { font-size: 17px; font-weight: 700; }
+.armbar .why { color: var(--muted); flex: 1; }
+.armbar.on { border-color: var(--err); background: var(--err-soft); }
+.armbar.on .state { color: var(--err); }
+.armbar.off .state { color: var(--ok); }
+.armbar.fault { border-color: var(--warn); background: var(--warn-soft); }
+.armbar.fault .state { color: var(--warn); }
+button.danger { background: var(--err); border-color: var(--err); color: #fff; }
+button.danger:hover:not(:disabled) { background: #a51f1f; }
 .scope-ctrl { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
 .scope-ctrl .field input { width: 90px; }
 .scope-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }

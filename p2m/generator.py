@@ -7,6 +7,7 @@ Todos os blocos rodam na mesma tarefa de tempo real (periodo Ts), na ordem das l
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,6 +68,9 @@ class Plan:
     led: str | None = None
     task_psc: int = 0              # prescaler do timer da tarefa (timer de 16 bits)
     sync: dict | None = None       # tarefa e ADC comandados por um PWM (vale/pico)
+    auto_arm: bool = False         # liga as saidas sozinha ao energizar (sem painel)
+    button: str | None = None      # botao da placa que desarma (se o pino estiver livre)
+    wdg: tuple = (2, 500)          # watchdog (IWDG): prescaler (PR) e recarga (RLR)
 
 
 # ---------------------------------------------------------------- carga
@@ -342,9 +346,11 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             if pin not in board["analog_in"]:
                 ok = ", ".join(board["analog_in"])
                 raise ConfigError(f"{who}: {pin} nao tem ADC. Pinos analogicos: {ok}")
+            lim_lo, lim_hi = _limits(who, e.get("limite"))
             plan.ain.append(dict(pin=pin, ch=board["analog_in"][pin], sig=s,
                                  scale=float(e.get("escala", 1.0)),
-                                 offset=float(e.get("offset", 0.0))))
+                                 offset=float(e.get("offset", 0.0)),
+                                 lim_lo=lim_lo, lim_hi=lim_hi))
         elif fn == "digital":
             pulls = {"nenhum": 0, "pull-up": 1, "pull-down": 2}
             res = e.get("resistor") or "nenhum"
@@ -429,7 +435,53 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
     plan.order = _exec_order(plan)
     led = board.get("led")
     plan.led = led if led and led not in used else None
+    plan.auto_arm = bool(proj.get("armar_ao_ligar", False))
+    plan.wdg = _watchdog(board, plan.ts)
+    btn = board.get("button")
+    if btn and btn in used:
+        plan.warnings.append(f"o botao da placa ({btn}) esta em uso como pino: ele nao vai "
+                             "desarmar as saidas.")
+    plan.button = btn if btn and btn not in used else None
     return plan
+
+
+def _watchdog(board: dict, ts: float) -> tuple[int, int]:
+    """IWDG: reinicia a placa se a tarefa ficar ~3 periodos sem rodar (no minimo 0,25 s).
+
+    Conta com o oscilador LSI no maximo da tolerancia, para nunca reiniciar sem motivo.
+    """
+    lsi_max = 60000.0 if board.get("family") == "stm32f1" else 47000.0
+    want = max(0.25, 3 * ts)
+    for pr in range(7):                       # LSI / 4, 8, ..., 256
+        rlr = math.ceil(want * lsi_max / (4 << pr))
+        if rlr <= 4095:
+            return pr, rlr
+    raise ConfigError(f"O periodo {ts:g}s e longo demais para o watchdog da placa "
+                      f"(maximo ~{4095 * 256 / lsi_max / 3:.1f} s).")
+
+
+def _limits(who: str, lim) -> tuple[float | None, float | None]:
+    """'limite': [min, max] em unidades reais (depois de escala e offset); null = sem limite."""
+    if lim is None:
+        return None, None
+    if not isinstance(lim, (list, tuple)) or len(lim) != 2:
+        raise ConfigError(f"{who}: 'limite' deve ser [minimo, maximo] (use null para nao ter um dos lados).")
+    out = []
+    for v in lim:
+        if v is None or v == "":
+            out.append(None)
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            f = float("nan")
+        if not math.isfinite(f):
+            raise ConfigError(f"{who}: limite de protecao invalido ({v}).")
+        out.append(f)
+    lo, hi = out
+    if lo is not None and hi is not None and lo >= hi:
+        raise ConfigError(f"{who}: o limite minimo ({lo:g}) precisa ser menor que o maximo ({hi:g}).")
+    return lo, hi
 
 
 SYNC_POINTS = ("vale", "pico")

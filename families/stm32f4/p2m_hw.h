@@ -14,6 +14,7 @@ typedef struct {            /* entrada analogica (ADC1, grupo injetado) */
     uint8_t u_index;        /* posicao em p2m_u[] */
     float scale;            /* unidade real por volt no pino */
     float offset;
+    float lim_lo, lim_hi;   /* limites de protecao (fora deles: para tudo) */
 } p2m_ain_t;
 
 typedef struct {            /* entrada digital */

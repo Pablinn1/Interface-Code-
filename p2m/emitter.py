@@ -115,9 +115,19 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
             f"#define P2M_SYNC_ITR {sy['itr']}u",
             f"#define P2M_SYNC_CNT0 {sy['cnt0']}u",
         ]
+    pr, rlr = plan.wdg
+    lines.append(f"#define P2M_WDG_PR {pr}u   /* watchdog: LSI / {4 << pr} */")
+    lines.append(f"#define P2M_WDG_RLR {rlr}u")
+    lines.append(f"#define P2M_AUTO_ARM {int(plan.auto_arm)}"
+                 f"   /* {'arma sozinha ao ligar' if plan.auto_arm else 'parte desarmada: arme pelo painel'} */")
+    if plan.button:
+        bp, bn = _port_pin(plan.button)
+        lines += [f"#define P2M_HAS_BUTTON 1   /* botao da placa ({plan.button}) desarma */",
+                  f"#define P2M_BUTTON_PORT {bp}", f"#define P2M_BUTTON_PIN {bn}u"]
     if plan.led:
         lp, ln = _port_pin(plan.led)
-        lines += ["#define P2M_HAS_LED 1", f"#define P2M_LED_PORT {lp}", f"#define P2M_LED_PIN {ln}u"]
+        lines += ["#define P2M_HAS_LED 1", f"#define P2M_LED_PORT {lp}", f"#define P2M_LED_PIN {ln}u",
+                  f"#define P2M_LED_ACTIVE_LOW {int(bool(plan.board.get('led_active_low')))}"]
     else:
         lines += ["#define P2M_HAS_LED 0"]
     lines += ["#endif", ""]
@@ -158,9 +168,11 @@ def _emit_io(plan: Plan, out: Path):
         return f"const {ctype} {name}[] = {{\n    {body}\n}};\n"
 
     pp = _port_pin
+    lim = lambda v, d: d if v is None else _cfloat(v)
     ain = [f"{{{pp(a['pin'])[0]}, {pp(a['pin'])[1]}, {a['ch']}, {a['sig'].flat}, "
-           f"{_cfloat(a['scale'])}, {_cfloat(a['offset'])}}}  /* {a['pin']} -> {a['sig'].name} */"
-           for a in plan.ain]
+           f"{_cfloat(a['scale'])}, {_cfloat(a['offset'])}, "
+           f"{lim(a.get('lim_lo'), '-3.0e38f')}, {lim(a.get('lim_hi'), '3.0e38f')}}}"
+           f"  /* {a['pin']} -> {a['sig'].name} */" for a in plan.ain]
     din = [f"{{{pp(d['pin'])[0]}, {pp(d['pin'])[1]}, {d['sig'].flat}, {d['invert']}, "
            f"{d['pull']}}}  /* {d['pin']} -> {d['sig'].name} */" for d in plan.din]
     tim = [f"{{{t}, {v['arr']}u, {int(v['center'])}}}" for t, v in plan.pwmtim.items()]
@@ -221,7 +233,10 @@ def _emit_cscript(plan: Plan, b: Block, out: Path):
     for fn, key, label in (("start", "StartFcn", "Start"), ("output", "OutputFcn", "Output"),
                            ("update", "UpdateFcn", "Update"),
                            ("terminate", "TerminateFcn", "Terminate")):
-        src.append(f"void p2m_cs{k}_{fn}(void)\n{{\n{section(key, label)}}}\n")
+        # o Start roda de novo a cada vez que a placa arma: estados discretos voltam a 0
+        pre = (f"    for (int i = 0; i < {max(nx, 1)}; i++) cs_x[i] = 0.0f;\n"
+               if fn == "start" else "")
+        src.append(f"void p2m_cs{k}_{fn}(void)\n{{\n{pre}{section(key, label)}}}\n")
     (out / f"cscript_{k}.c").write_text("\n".join(src), encoding="utf-8")
 
 

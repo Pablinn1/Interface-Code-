@@ -27,6 +27,7 @@
     "port_hint": "Confira se esta é a porta do adaptador USB-serial e se os fios RX/TX não estão trocados."
   },
   "led": "PC13",
+  "led_active_low": true,
   "reserved": {
     "PA9": "USART1 TX (adaptador USB-serial)",
     "PA10": "USART1 RX (adaptador USB-serial)",
