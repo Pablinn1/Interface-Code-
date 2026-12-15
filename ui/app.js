@@ -313,7 +313,14 @@ async function run(action) {
     else S.job = j;
     renderJob();
     if (S.job.state === "rodando") setTimeout(poll, 400);
-    else { $("#btnBuild").disabled = $("#btnFlash").disabled = false; updateSteps(); }
+    else {
+      $("#btnBuild").disabled = $("#btnFlash").disabled = false; updateSteps();
+      /* painel pelo ST-LINK: o servidor solta o cabo para gravar e reconecta depois */
+      if (action === "gravar" && typeof startPolling === "function") {
+        const st = await api("live");
+        if (!st.error) { L.st = st; renderLive(); if (st.connected) startPolling(); }
+      }
+    }
   };
   setTimeout(poll, 300);
 }

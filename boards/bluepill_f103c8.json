@@ -23,9 +23,10 @@
   "ui": {
     "pinmap": "nomes impressos na placa",
     "flash": "Ligue o ST-LINK V2 nos 4 pinos de gravação da Blue Pill (3.3V, GND, DIO, CLK).",
-    "serial": "A Blue Pill envia as medidas por um adaptador USB-serial (CH340, CP2102...): RX do adaptador no A9, TX do adaptador no A10 e GND com GND.",
-    "port_hint": "Confira se esta é a porta do adaptador USB-serial e se os fios RX/TX não estão trocados."
+    "serial": "No painel, escolha \"ST-LINK pelo cabo de gravação\": as medidas vêm pelos mesmos 4 fios. Também dá para usar um adaptador USB-serial (CH340, CP2102...): RX do adaptador no A9, TX do adaptador no A10 e GND com GND.",
+    "port_hint": "Na Blue Pill, escolha \"ST-LINK pelo cabo de gravação\". Se usar adaptador USB-serial, confira a porta e se os fios RX/TX não estão trocados."
   },
+  "boot0_hint": "Na Blue Pill, coloque o jumper BOOT0 na posição 0 (os dois jumpers amarelos do lado do 0) e aperte RESET.",
   "led": "PC13",
   "led_active_low": true,
   "reserved": {

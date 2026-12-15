@@ -27,8 +27,8 @@ from urllib.parse import urlparse, parse_qs
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m import toolchain  # noqa: E402
-from p2m.serial_link import SIM_PORT, SerialLink, list_ports  # noqa: E402
-from p2m.generator import ConfigError, make_plan, tunable_params  # noqa: E402
+from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: E402
+from p2m.generator import ConfigError, load_board, make_plan, tunable_params  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_coder, describe_model, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -151,7 +151,18 @@ def run_job(job: Job, proj: dict, pdir: Path):
         if job.action == "gravar":
             k = 2
             job.step(2, "rodando")
-            toolchain.flash(b, res["elf"], settings)
+            # painel pelo ST-LINK: o OpenOCD dele segura o cabo; solta para gravar
+            panel_swd = LINK.port == SWD_PORT
+            if panel_swd:
+                LINK.disconnect()
+            try:
+                toolchain.flash(b, res["elf"], settings)
+            finally:
+                if panel_swd:
+                    try:
+                        LINK.connect(SWD_PORT, swd=dict(board=b, settings=settings))
+                    except Exception as e:
+                        LINK.error = f"Nao consegui reconectar o painel depois de gravar: {e}"
             job.step(2, "ok")
         job.state = "ok"
     except ConfigError as e:
@@ -322,8 +333,12 @@ class Handler(BaseHTTPRequestHandler):
                            params=[(q["name"], q["value"]) for q in tunable_params(plan)])
             except Exception:
                 sim = None
+        swd = None
+        if req["port"] == SWD_PORT and req.get("project"):
+            proj = req["project"]
+            swd = dict(board=load_board(proj.get("placa", "")), settings=proj.get("ferramentas", {}))
         try:
-            LINK.connect(req["port"], sim)
+            LINK.connect(req["port"], sim, swd)
         except RuntimeError as e:
             raise ConfigError(str(e))
         save_settings(last_port=req["port"])
@@ -431,6 +446,8 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        LINK.disconnect()    # solta a porta / o ST-LINK (painel pelo cabo SWD)
 
 
 if __name__ == "__main__":

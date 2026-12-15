@@ -173,7 +173,10 @@ def flash(board: dict, elf: Path, settings: dict) -> str:
         cmd += ["-c", c]
     for c in cfgs:
         cmd += ["-f", c]
-    rc, log = _run(cmd + ["-c", f"program {{{elf_s}}} verify reset exit"])
+    # depois de gravar, le o inicio da memoria: se o endereco 0 nao for a flash,
+    # a placa deu partida pelo carregador da ST (BOOT0 em 1) e o programa nao roda
+    rc, log = _run(cmd + ["-c", f"program {{{elf_s}}} verify reset", "-c", "sleep 100",
+                          "-c", "mdw 0x00000000 2", "-c", "mdw 0x08000000 2", "-c", "shutdown"])
     if rc:
         hint = ""
         if re.search(r"open failed|unable to open|LIBUSB|No device", log, re.I):
@@ -184,4 +187,13 @@ def flash(board: dict, elf: Path, settings: dict) -> str:
                 r"init mode failed|unable to connect|Error connecting DP|target voltage", log, re.I):
             hint = board["flash_hint"] + "\n\n"
         raise ConfigError(f"{hint}Falha ao gravar a placa.\n\nDetalhes tecnicos:\n{log.strip()[-2500:]}")
+    at0 = re.search(r"0x00000000:\s+(\w+)\s+(\w+)", log)
+    atf = re.search(r"0x08000000:\s+(\w+)\s+(\w+)", log)
+    if at0 and atf and at0.groups() != atf.groups():
+        raise ConfigError(
+            "Gravou, mas a placa nao esta rodando o programa: ela deu partida pelo carregador "
+            "de fabrica da ST porque o pino BOOT0 esta em 1. " +
+            board.get("boot0_hint", "Ligue o BOOT0 ao GND e aperte RESET.") +
+            " Para gravar pelo ST-LINK o BOOT0 pode ficar sempre em 0.\n\n"
+            f"Detalhes tecnicos:\n{log.strip()[-1200:]}")
     return log

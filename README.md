@@ -10,7 +10,8 @@ Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
 O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 
 Fase atual: motor validado + **interface gráfica**. Placas: **Nucleo-F401RE** e
-**Blue Pill (STM32F103C8)** – esta ainda não testada na placa (veja abaixo).
+**Blue Pill (STM32F103C8)** – gravação e painel pelo ST-LINK V2 (paralelo)
+testados na placa; controle com saídas ligadas ainda não.
 Testado na placa: Coder + C-Script juntos, e um buck médio em malha fechada
 (PI discreto + função de transferência discreta) gerado pelo Coder.
 
@@ -62,15 +63,19 @@ o programa fecha sozinho quando a janela é fechada.
 | Placa | Núcleo | Gravação | Painel ao vivo |
 |---|---|---|---|
 | Nucleo-F401RE (`nucleo_f401re`) | Cortex-M4 84 MHz, com FPU | ST-LINK da própria placa (USB) | porta COM do ST-LINK |
-| Blue Pill (`bluepill_f103c8`) | Cortex-M3 72 MHz, **sem FPU** | ST-LINK V2 avulso nos pinos SWD | adaptador USB-serial no A9/A10 |
+| Blue Pill (`bluepill_f103c8`) | Cortex-M3 72 MHz, **sem FPU** | ST-LINK V2 avulso nos pinos SWD | pelo próprio ST-LINK (SWD), ou adaptador USB-serial no A9/A10 |
 
 ### Blue Pill (STM32F103C8)
 
 - **Gravar:** ST-LINK V2 (o "pendrive") nos 4 pinos da ponta da placa:
-  3.3V, GND, DIO (SWDIO) e CLK (SWCLK). Os jumpers BOOT0 e BOOT1 ficam em 0.
-- **Painel ao vivo:** adaptador USB-serial de 3,3 V (CH340, CP2102, FT232):
-  RX do adaptador no **A9**, TX do adaptador no **A10**, GND com GND. Escolha a
-  porta COM do adaptador no passo 4.
+  3.3V, GND, DIO (SWDIO) e CLK (SWCLK). Os jumpers BOOT0 e BOOT1 ficam em 0:
+  com BOOT0 em 1 a gravação dá certo, mas a placa liga no carregador da ST e o
+  programa não roda (o passo 3 avisa).
+- **Painel ao vivo:** escolha **"ST-LINK pelo cabo de gravação (SWD)"** no passo 4.
+  As medidas, o osciloscópio e os comandos passam pelos mesmos 4 fios, sem porta
+  COM (veja "Painel pelo ST-LINK" abaixo). Outra opção: adaptador USB-serial de
+  3,3 V (CH340, CP2102, FT232), RX do adaptador no **A9**, TX no **A10**, GND com
+  GND, e a porta COM dele no passo 4.
 - **Pinos:** pelos nomes impressos na placa (`A0`, `B12`, `C13`...). Analógicos:
   A0–A7, B0, B1. PWM: A8 (TIM1), A6, A7, B0, B1 (TIM3), B6–B9 (TIM4). A0–A3 são do
   TIM2, que marca o tempo da tarefa, então não fazem PWM. Reservados: A9/A10
@@ -78,7 +83,8 @@ o programa fecha sozinho quando a janela é fechada.
 - **Sem FPU:** o código do PLECS é em `float`, e sem FPU cada conta é feita em
   software, bem mais devagar que na F401. Funciona bem com controle e planta média
   a 50–100 µs. Confira o **tempo de cálculo** no painel e aumente o período se
-  estourar.
+  estourar. Medido na placa: um buck HIL gerado pelo Coder leva ~17 µs por passo,
+  então com Ts = 20 µs estoura (a placa para por segurança ao armar).
 - O clock vem do cristal de 8 MHz da placa (72 MHz). Se o cristal não partir, o
   LED pisca muito rápido e nada mais roda.
 - Placas com chip clone (CKS32, CS32, APM32) são aceitas na gravação: o ID do chip
@@ -161,7 +167,8 @@ TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas ana
   `SetErrorMessage`, ou o Coder sinalizar erro), as saídas vão para o estado
   seguro e a telemetria avisa.
 - **Telemetria e osciloscópio**: porta COM virtual do ST-LINK, 115200 baud (protocolo
-  descrito em `families/stm32f4/p2m_main.c`). Exemplo de linha de telemetria (4 por segundo):
+  descrito em `families/stm32f4/p2m_main.c`), e o mesmo protocolo pelo cabo SWD
+  (veja "Painel pelo ST-LINK"). Exemplo de linha de telemetria (4 por segundo):
   `#T|125000|4.00000e-1|5.20000e-1|9.00000e0|0|0|1.23400e0,2.46800e0`
 - O LED da placa (se não estiver em uso) mostra o estado: **aceso fixo** = armada
   (saídas ligadas); **pisca devagar (1 Hz)** = desarmada; **pisca rápido (4 Hz)** =
@@ -169,6 +176,23 @@ TIM2 (período Ts) ──TRGO──► ADC1, grupo injetado (até 4 entradas ana
   logo ao ligar = o cristal não partiu.
 - Recepção serial por interrupção: comandos do painel não se perdem enquanto a
   placa envia telemetria ou uma captura.
+
+### Painel pelo ST-LINK (sem porta COM)
+
+O ST-LINK V2 avulso (original ou paralelo) não tem porta COM. Por isso o firmware
+tem também um canal de memória no formato **SEGGER RTT**, sempre no início da RAM
+(`0x20000000`, seção `.p2m_rtt`), com o mesmo protocolo da serial. No passo 4,
+a opção **"ST-LINK pelo cabo de gravação (SWD)"** abre o OpenOCD escondido; ele lê e
+escreve esse canal com a placa rodando, sem parar o processador. Serve para
+qualquer placa (na Nucleo também funciona, mas lá a porta COM já basta).
+
+- A placa só escreve no canal quando o painel está presente (recebeu algo nos
+  últimos 2 s). Sem painel, não gasta tempo com ele.
+- Conectado assim, o painel segura o ST-LINK. Ao clicar em **Compilar e gravar**,
+  ele se desconecta sozinho, grava e reconecta.
+- O OpenOCD fecha junto com o programa, mesmo se a janela for fechada à força:
+  o ST-LINK não fica preso.
+- A serial continua funcionando ao mesmo tempo (adaptador USB-serial ou VCP).
 
 ### Segurança (armar, desarmar, falhas)
 
@@ -242,6 +266,8 @@ p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
 p2m/toolchain.py          compilação e gravação
+p2m/serial_link.py        painel: serial, simulador
+p2m/swd_link.py           painel pelo ST-LINK (OpenOCD + RTT)
 boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)

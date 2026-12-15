@@ -1,4 +1,4 @@
-/* Passo 4: painel ao vivo (telemetria + osciloscopio pela serial do ST-LINK) */
+/* Passo 4: painel ao vivo (telemetria + osciloscopio pela serial ou pelo cabo SWD do ST-LINK) */
 "use strict";
 
 /* paleta categorica validada (ordem fixa; a cor segue o sinal, nunca a posicao) */
@@ -25,13 +25,17 @@ function fmtV(v) {
 }
 
 /* ------------------------------------------------------------ portas */
+const portName = p => p === "STLINK" ? "ST-LINK" : p;
+
 async function refreshPorts() {
   const r = await api("ports");
   if (r.error) return;
   const cur = $("#portSel").value || r.connected || r.last;
   $("#portSel").innerHTML = r.ports.map(p =>
-    `<option value="${esc(p.port)}">${esc(p.port === "SIMULADOR" ? p.desc : `${p.port} — ${p.desc}`)}${p.stlink ? "  ✓ ST-LINK" : ""}</option>`).join("");
-  const pick = r.ports.find(p => p.port === cur) || r.ports.find(p => p.stlink) || r.ports[0];
+    `<option value="${esc(p.port)}">${esc(p.port === "SIMULADOR" || p.swd ? p.desc : `${p.port} — ${p.desc}`)}${p.stlink ? "  ✓ ST-LINK" : ""}</option>`).join("");
+  /* sem porta COM de ST-LINK (ex.: Blue Pill com ST-LINK V2 avulso): pelo cabo de gravacao */
+  const pick = r.ports.find(p => p.port === cur) || r.ports.find(p => p.stlink) ||
+    r.ports.find(p => p.swd) || r.ports[0];
   if (pick) $("#portSel").value = pick.port;
 }
 
@@ -40,9 +44,12 @@ async function toggleConnect() {
     stopScope(true);
     L.st = await api("disconnect");
   } else {
-    $("#connState").className = "pill wait"; $("#connState").textContent = "conectando…";
     const port = $("#portSel").value;
-    const sim = port === "SIMULADOR" && S.blocks.length ? { project: buildProject(), project_path: S.projectPath } : {};
+    $("#connState").className = "pill wait";
+    $("#connState").textContent = port === "STLINK" ? "conectando pelo ST-LINK…" : "conectando…";
+    /* o simulador imita o projeto; pelo ST-LINK o servidor precisa saber a placa */
+    const sim = (port === "SIMULADOR" && S.blocks.length) || port === "STLINK"
+      ? { project: buildProject(), project_path: S.projectPath } : {};
     const r = await api("connect", { port, ...sim });
     if (r.error) { L.st = null; $("#liveMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderLive(); return; }
     L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = "";
@@ -77,8 +84,8 @@ function renderLive() {
   $("#portSel").disabled = on;
   const pill = $("#connState");
   if (!on) { pill.className = "pill" + (st && st.error ? " err" : ""); pill.textContent = st && st.error ? "conexão perdida" : "desconectado"; }
-  else if (st.silent) { pill.className = "pill wait"; pill.textContent = `${st.port}: sem dados da placa`; }
-  else { pill.className = "pill ok"; pill.textContent = `conectado em ${st.port}`; }
+  else if (st.silent) { pill.className = "pill wait"; pill.textContent = `${portName(st.port)}: sem dados da placa`; }
+  else { pill.className = "pill ok"; pill.textContent = `conectado ${st.port === "STLINK" ? "pelo" : "em"} ${portName(st.port)}`; }
 
   let msg = "";
   if (st && st.error) msg += msgBox("err", esc(st.error));

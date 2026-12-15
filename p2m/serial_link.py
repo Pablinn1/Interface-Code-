@@ -12,6 +12,7 @@ import time
 from collections import deque
 
 SIM_PORT = "SIMULADOR"
+SWD_PORT = "STLINK"          # painel pelo cabo de gravacao (swd_link.py)
 BAUD = 115200
 
 
@@ -25,6 +26,8 @@ def list_ports() -> list[dict]:
     except ImportError:
         pass
     out.sort(key=lambda d: (not d["stlink"], d["port"]))
+    out.append(dict(port=SWD_PORT, desc="ST-LINK pelo cabo de gravação (SWD), sem porta COM",
+                    stlink=False, swd=True))
     out.append(dict(port=SIM_PORT, desc="Simulador (sem placa, para testar a tela)", stlink=False))
     return out
 
@@ -59,13 +62,22 @@ class SerialLink:
         self.error = None
         self.legacy = False
         self.params = None        # [{name, value}] vindos de #PARAM
+        self.swd = None           # placa e ferramentas da conexao pelo ST-LINK
 
     # ------------------------------------------------------------ conexao
-    def connect(self, port: str, sim: dict | None = None):
+    def connect(self, port: str, sim: dict | None = None, swd: dict | None = None):
+        """sim: sinais do simulador; swd: {"board": ..., "settings": ...} para SWD_PORT."""
         self.disconnect()
         self._reset()
         if port == SIM_PORT:
             ser = FakeBoard(**(sim or {}))
+        elif port == SWD_PORT:
+            if not swd:
+                raise RuntimeError("Abra o projeto antes de conectar pelo ST-LINK: o painel "
+                                   "precisa saber qual e a placa.")
+            from .swd_link import SwdPort
+            ser = SwdPort(swd["board"], swd.get("settings"))
+            self.swd = swd
         else:
             try:
                 import serial
@@ -131,6 +143,10 @@ class SerialLink:
             if self.ser is ser:
                 self.error = f"A conexao caiu: {e}"
                 self.ser = None
+                try:            # solta a porta (pelo ST-LINK: fecha o OpenOCD)
+                    ser.close()
+                except Exception:
+                    pass
 
     def _read_exact(self, ser, n: int, timeout: float = 5.0) -> bytes:
         buf, t0 = b"", time.time()

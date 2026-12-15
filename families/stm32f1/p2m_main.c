@@ -215,8 +215,83 @@ void P2M_UART_IRQHandler(void)
     }
 }
 
+/* ------------------------------------------- canal pelo ST-LINK (RTT)
+ * O mesmo protocolo da serial, mas por memoria: o PC le e escreve estes buffers
+ * pelo cabo de gravacao (SWD) com a placa rodando (OpenOCD, comando "rtt").
+ * Serve para placas sem porta COM, como a Blue Pill com ST-LINK V2 avulso.
+ * Formato do SEGGER RTT, no inicio da RAM (secao .p2m_rtt do linker). */
+typedef struct {
+    const char *name;
+    char *buf;
+    uint32_t size;
+    volatile uint32_t wr;           /* quem escreve avanca wr */
+    volatile uint32_t rd;           /* quem le avanca rd      */
+    uint32_t flags;
+} rtt_chan_t;
+
+typedef struct {
+    char id[16];                    /* "SEGGER RTT": o OpenOCD procura isto */
+    int32_t n_up, n_down;
+    rtt_chan_t up, down;            /* placa -> PC, PC -> placa */
+} rtt_cb_t;
+
+#define RTT_UP_SIZE   1024u
+#define RTT_DOWN_SIZE 128u
+static char rtt_up_buf[RTT_UP_SIZE];
+static char rtt_down_buf[RTT_DOWN_SIZE];
+static rtt_cb_t rtt_cb __attribute__((section(".p2m_rtt"), used));
+static volatile int rtt_host;       /* o PC mandou algo ha menos de 2 s: esta ouvindo */
+static uint32_t t_rtt;
+
+static void rtt_init(void)
+{
+    volatile char *p = (volatile char *)&rtt_cb;
+    for (uint32_t i = 0; i < sizeof rtt_cb; i++) p[i] = 0;
+    rtt_cb.n_up = 1;
+    rtt_cb.n_down = 1;
+    rtt_cb.up.name = "p2m";
+    rtt_cb.up.buf = rtt_up_buf;
+    rtt_cb.up.size = RTT_UP_SIZE;
+    rtt_cb.down.name = "p2m";
+    rtt_cb.down.buf = rtt_down_buf;
+    rtt_cb.down.size = RTT_DOWN_SIZE;
+    __DMB();
+    const char *id = "SEGGER RTT";              /* por ultimo: so acha depois de pronto */
+    for (int i = 0; id[i]; i++) rtt_cb.id[i] = id[i];
+    __DMB();
+}
+
+static void rtt_putc(char c)
+{
+    /* so escreve com o painel presente; ele comeca a ouvir entre duas linhas
+     * (o laco principal le os comandos entre uma mensagem e outra) */
+    if (!rtt_host) return;
+    uint32_t w = rtt_cb.up.wr, n = (w + 1u == RTT_UP_SIZE) ? 0u : w + 1u;
+    if (n == rtt_cb.up.rd) {                    /* cheio: o PC le a cada poucos ms */
+        uint32_t t0 = DWT->CYCCNT;
+        while (n == rtt_cb.up.rd) {
+            if (stopped) WDG_KICK();
+            if (DWT->CYCCNT - t0 > P2M_SYSCLK_HZ / 4u) { rtt_host = 0; return; }
+        }
+    }
+    rtt_up_buf[w] = c;
+    __DMB();
+    rtt_cb.up.wr = n;
+}
+
+static int rtt_getc(void)
+{
+    uint32_t r = rtt_cb.down.rd;
+    if (r == rtt_cb.down.wr || r >= RTT_DOWN_SIZE) return -1;
+    char c = rtt_down_buf[r];
+    __DMB();
+    rtt_cb.down.rd = (r + 1u == RTT_DOWN_SIZE) ? 0u : r + 1u;
+    return (unsigned char)c;
+}
+
 static void uart_putc(char c)
 {
+    rtt_putc(c);                         /* painel pelo ST-LINK */
     while (!(P2M_UART->SR & USART_SR_TXE))
         if (stopped) WDG_KICK();         /* parada, a tarefa nao alimenta mais o watchdog */
     P2M_UART->DR = (uint8_t)c;
@@ -582,6 +657,7 @@ static void start_all(void)
  *   #STOP|motivo                         (parada por falha; so reiniciando)
  *   #SCOPE|N|CH|dt|pre  + N*CH float32 (little endian) + "\n#END\n"
  *   #PARAM|N|nome0,nome1,...|v0,v1,...             parametros ajustaveis
+ * Pela serial (USART) e tambem pelo ST-LINK (RTT, canal 0), ao mesmo tempo.
  * PC -> placa (uma letra + numeros, fim de linha '\n'):
  *   I  identificacao (+ #PARAM)     R  zera os maximos
  *   S decim canal nivel borda pre   arma uma captura (canal -1 = sem gatilho)
@@ -711,20 +787,32 @@ static void command(char *s)
     }
 }
 
+typedef struct { char s[64]; uint32_t n; } rx_line_t;
+
+static void rx_feed(rx_line_t *L, char c)   /* junta bytes em linhas de comando */
+{
+    t_rx = DWT->CYCCNT;
+    if (c == '\n' || c == '\r') {
+        if (L->n) { L->s[L->n] = 0; command(L->s); }
+        L->n = 0;
+    } else if (L->n < sizeof(L->s) - 1u) {
+        L->s[L->n++] = c;
+    }
+}
+
 static void uart_poll_rx(void)
 {
-    static char line[64];
-    static uint32_t len;
+    static rx_line_t from_uart, from_rtt;      /* cada origem com sua linha */
     while (rx_tail != rx_head) {
-        t_rx = DWT->CYCCNT;
         char c = (char)rx_buf[rx_tail];
         rx_tail = (rx_tail + 1u) % RX_SIZE;
-        if (c == '\n' || c == '\r') {
-            if (len) { line[len] = 0; command(line); }
-            len = 0;
-        } else if (len < sizeof(line) - 1u) {
-            line[len++] = c;
-        }
+        rx_feed(&from_uart, c);
+    }
+    int c;
+    while ((c = rtt_getc()) >= 0) {
+        rtt_host = 1;
+        t_rtt = DWT->CYCCNT;
+        rx_feed(&from_rtt, (char)c);
     }
 }
 
@@ -752,6 +840,10 @@ void HardFault_Handler(void)
             if ((sr & USART_SR_RXNE) && c == 'Z') NVIC_SystemReset();
             if ((sr & USART_SR_RXNE) && c == 'I') send_info();
         }
+        int r = rtt_getc();
+        if (r >= 0) { rtt_host = 1; t_rtt = DWT->CYCCNT; }
+        if (r == 'Z') NVIC_SystemReset();
+        if (r == 'I') send_info();
         if (DWT->CYCCNT - t >= P2M_SYSCLK_HZ / 4u) { t = DWT->CYCCNT; telemetry(); }
         if (DWT->CYCCNT - t_led >= P2M_SYSCLK_HZ / 8u) { t_led = DWT->CYCCNT; led_set(led ^= 1); }
     }
@@ -772,7 +864,9 @@ static void watchdog_init(void)
 /* --------------------------------------------------------------- main */
 int main(void)
 {
+    SCB->VTOR = FLASH_BASE;                     /* tabela de interrupcoes na flash */
     clock_init();
+    rtt_init();
     uart_init();
 #if P2M_HAS_LED
     gpio_cfg(P2M_LED_PORT, P2M_LED_PIN, GPIO_OUT_PP);
@@ -802,6 +896,7 @@ int main(void)
     int led_on = 0;
     for (;;) {
         uart_poll_rx();
+        if (rtt_host && DWT->CYCCNT - t_rtt > 2u * P2M_SYSCLK_HZ) rtt_host = 0;
         if (stopped) WDG_KICK();                /* parada: a tarefa nao alimenta mais */
         if (armed && armed_by_host && DWT->CYCCNT - t_rx > P2M_SYSCLK_HZ)
             disarm("o painel parou de responder (cabo solto, PC ou programa fechado)");
