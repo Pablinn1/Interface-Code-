@@ -23,13 +23,14 @@ button.primary:hover:not(:disabled) { background: #0f57a8; }
 button.big { padding: 10px 22px; font-weight: 600; }
 button.ghost { background: transparent; border-color: transparent; color: #dfe8f5; }
 button.ghost:hover { background: rgba(255,255,255,.1); border-color: transparent; }
-button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+button.link { border: 0; background: none; color: var(--accent); padding: 0; text-align: left; overflow-wrap: anywhere; }
 input, select { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; min-width: 0; }
 input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 input.bad, select.bad { border-color: var(--err); background: var(--err-soft); }
 
 .top { display: flex; align-items: center; gap: 18px; padding: 8px 18px; background: #1b2a3d; color: #fff; }
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; white-space: nowrap; }
+.brand .credit { font-weight: 400; font-size: 12px; color: #9fb2c8; align-self: flex-end; padding-bottom: 2px; }
 .proj-name { color: #b7c6d9; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; gap: 4px; }
 
@@ -57,7 +58,7 @@ main { flex: 1; overflow: auto; padding: 26px 34px 60px; }
 .hint { color: var(--muted); font-size: 12.5px; }
 .empty { padding: 40px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius); background: var(--panel); }
 
-.msg { margin: 14px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid; white-space: pre-wrap; }
+.msg { margin: 14px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.ok { background: var(--ok-soft); border-color: #b9dcbb; color: #1f5a22; }
 .msg.err { background: var(--err-soft); border-color: #f0bcbc; color: #8e1c1c; }
 .msg.warn { background: var(--warn-soft); border-color: #f1d4a6; color: #6d3f00; }

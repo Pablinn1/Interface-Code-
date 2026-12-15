@@ -161,7 +161,7 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
 
 # outro programa ja abriu o ST-LINK (o libusb nega o acesso)
 OCD_BUSY_RE = r"LIBUSB_ERROR_(ACCESS|BUSY)"
-OCD_BUSY_MSG = ("O ST-LINK esta ocupado por outro programa: outra janela do plecs2mcu com o "
+OCD_BUSY_MSG = ("O ST-LINK esta ocupado por outro programa: outra janela do Coder_Gen com o "
                 "painel conectado pelo ST-LINK, o STM32CubeIDE, o STM32CubeProgrammer ou o PLECS. "
                 "Desconecte o painel (ou feche esse programa) e tente de novo.")
 

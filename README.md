@@ -1,4 +1,6 @@
-# plecs2mcu
+# Coder_Gen
+
+Por **Yan Pablo**. (Pasta e linha de comando: `plecs2mcu`.)
 
 Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
 
