@@ -42,10 +42,12 @@ input.bad, select.bad { border-color: var(--err); background: var(--err-soft); }
 .step.done .num { background: var(--ok); color: #fff; }
 .step.bad .num { background: var(--err); color: #fff; }
 .steps-foot { margin-top: auto; color: var(--muted); font-size: 12px; padding: 8px; }
-.foot-title { font-weight: 600; color: var(--ink); margin-bottom: 6px; }
-.foot-board { margin-bottom: 6px; }
+.foot-boards summary { cursor: pointer; user-select: none; }
+.foot-boards[open] summary { margin-bottom: 6px; }
+.foot-board { margin: 0 0 6px 12px; }
 .foot-board small { display: block; }
-.foot-board.cur { color: var(--accent); }
+.foot-board a { color: inherit; display: block; font-size: 12px; }
+.foot-board a:hover { color: var(--accent); }
 .steps-credit { color: var(--muted); font-size: 12px; padding: 8px 8px 0; border-top: 1px solid var(--line); }
 
 main { flex: 1; overflow: auto; padding: 26px 34px 60px; }

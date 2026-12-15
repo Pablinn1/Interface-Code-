@@ -58,9 +58,14 @@ function updateSteps() {
   });
   const name = S.projectPath ? S.projectPath.split(/[\\/]/).pop() : "Projeto novo";
   $("#projName").textContent = name + (S.dirty ? " •" : "") + (S.blocks.length ? `  —  ${S.blocks.map(b => b.name).join(" + ")}` : "");
-  $("#stepsFoot").innerHTML = S.boards.length ? `<div class="foot-title">Placas suportadas</div>` +
-    S.boards.map(b => `<div class="foot-board${S.board && S.board.id === b.id ? " cur" : ""}">${esc(b.name)}` +
-                      `<small>${esc(b.mcu)}, ${b.mhz} MHz</small></div>`).join("") : "";
+}
+
+/* rodape da barra lateral: menu suspenso com as placas suportadas (montado uma vez) */
+function renderBoardList() {
+  $("#stepsFoot").innerHTML = `<details class="foot-boards"><summary>Placas suportadas (${S.boards.length})</summary>` +
+    S.boards.map(b => `<div class="foot-board">${esc(b.name)}<small>${esc(b.mcu)}, ${b.mhz} MHz</small>` +
+      (b.datasheet ? `<a href="${esc(b.datasheet)}" target="_blank" rel="noopener">Datasheet ↗</a>` : "") +
+      `</div>`).join("") + `</details>`;
 }
 
 function markDirty() { S.dirty = true; updateSteps(); }
@@ -436,6 +441,7 @@ async function init() {
   const r = await api("start");
   if (r.error) { $("#modelMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
   S.boards = r.boards;
+  renderBoardList();
   $("#boardSel").innerHTML = r.boards.map(b => `<option value="${b.id}">${esc(b.name)} — ${esc(b.mcu)}</option>`).join("");
   /* placa padrao de um projeto novo: a Nucleo-F401RE (a primeira do acervo) */
   const def = r.boards.find(b => b.id === "nucleo_f401re") || r.boards[0];

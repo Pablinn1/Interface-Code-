@@ -18,7 +18,8 @@ def list_boards() -> list[dict]:
     out = []
     for p in sorted((ROOT / "boards").glob("*.json")):
         b = json.loads(p.read_text(encoding="utf-8"))
-        out.append(dict(id=p.stem, name=b["name"], mcu=b["mcu"], mhz=b["sysclk_mhz"]))
+        out.append(dict(id=p.stem, name=b["name"], mcu=b["mcu"], mhz=b["sysclk_mhz"],
+                        datasheet=b.get("datasheet")))
     return out
 
 

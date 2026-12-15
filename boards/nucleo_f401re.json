@@ -2,6 +2,7 @@
   "name": "Nucleo-F401RE",
   "family": "stm32f4",
   "mcu": "STM32F401RETx",
+  "datasheet": "https://www.st.com/resource/en/datasheet/stm32f401re.pdf",
   "cmsis_device": "STM32F401xE",
   "startup": "startup_stm32f401xe.s",
   "flash_kb": 512,
