@@ -58,7 +58,9 @@ function updateSteps() {
   });
   const name = S.projectPath ? S.projectPath.split(/[\\/]/).pop() : "Projeto novo";
   $("#projName").textContent = name + (S.dirty ? " •" : "") + (S.blocks.length ? `  —  ${S.blocks.map(b => b.name).join(" + ")}` : "");
-  $("#stepsFoot").innerHTML = S.board ? `${esc(S.board.name)}<br>${esc(S.board.mcu)}, ${S.board.mhz} MHz` : "";
+  $("#stepsFoot").innerHTML = S.boards.length ? `<div class="foot-title">Placas suportadas</div>` +
+    S.boards.map(b => `<div class="foot-board${S.board && S.board.id === b.id ? " cur" : ""}">${esc(b.name)}` +
+                      `<small>${esc(b.mcu)}, ${b.mhz} MHz</small></div>`).join("") : "";
 }
 
 function markDirty() { S.dirty = true; updateSteps(); }
