@@ -282,7 +282,9 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         if b.kind == "coder" and b.ts and abs(b.ts - ts) > 1e-9 * max(ts, 1e-12) + 1e-12:
             raise ConfigError(
                 f"Bloco {b.name}: o codigo foi gerado para {b.ts * 1e6:g} us, mas a tarefa roda a "
-                f"{ts * 1e6:g} us. No PLECS, ajuste o Sample time do subsistema e gere de novo.")
+                f"{ts * 1e6:g} us. No PLECS, o que vale e o 'Discretization step size' em "
+                f"Coder > Coder options (nao o Sample time do subsistema); blocos discretos dentro "
+                f"dele com periodo fixo (Transfer Fcn, PID) tambem. Ajuste e gere de novo.")
         if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-9 * ts:
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")
