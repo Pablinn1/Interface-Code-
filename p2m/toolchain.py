@@ -159,6 +159,13 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
     return dict(elf=elf, flash=flash, ram=ram, warnings=warnings)
 
 
+# outro programa ja abriu o ST-LINK (o libusb nega o acesso)
+OCD_BUSY_RE = r"LIBUSB_ERROR_(ACCESS|BUSY)"
+OCD_BUSY_MSG = ("O ST-LINK esta ocupado por outro programa: outra janela do plecs2mcu com o "
+                "painel conectado pelo ST-LINK, o STM32CubeIDE, o STM32CubeProgrammer ou o PLECS. "
+                "Desconecte o painel (ou feche esse programa) e tente de novo.")
+
+
 def flash(board: dict, elf: Path, settings: dict) -> str:
     tools = find_tools(settings)
     if not tools["openocd"].exists():
@@ -179,7 +186,9 @@ def flash(board: dict, elf: Path, settings: dict) -> str:
                           "-c", "mdw 0x00000000 2", "-c", "mdw 0x08000000 2", "-c", "shutdown"])
     if rc:
         hint = ""
-        if re.search(r"open failed|unable to open|LIBUSB|No device", log, re.I):
+        if re.search(OCD_BUSY_RE, log):
+            hint = OCD_BUSY_MSG + "\n\n"
+        elif re.search(r"open failed|unable to open|LIBUSB|No device", log, re.I):
             hint = ("A placa nao foi encontrada. Confira o cabo USB (precisa ser de dados), "
                     "se o driver do ST-LINK esta instalado e se nenhum outro programa "
                     "(STM32CubeIDE, PLECS) esta usando o ST-LINK.\n\n")

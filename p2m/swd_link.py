@@ -96,6 +96,7 @@ class SwdPort:
         self.sock = None
         self.tcl = None
         self.closed = False
+        self._close_lock = threading.Lock()
         self._job = None
         self.tcl_port, self.rtt_port = _free_port(), _free_port()
 
@@ -131,9 +132,11 @@ class SwdPort:
 
     def _ocd_failed(self) -> RuntimeError:
         text = "\n".join(self.log)
-        if re.search(r"open failed|unable to open|LIBUSB|No device|not found", text, re.I):
-            msg = ("O ST-LINK nao foi encontrado. Confira o cabo USB e feche outros programas "
-                   "que usam o ST-LINK (STM32CubeIDE, PLECS, outra janela gravando).")
+        if re.search(toolchain.OCD_BUSY_RE, text):
+            msg = toolchain.OCD_BUSY_MSG
+        elif re.search(r"open failed|unable to open|LIBUSB|No device|not found", text, re.I):
+            msg = ("O ST-LINK nao foi encontrado. Confira o cabo USB (precisa ser de dados) e se "
+                   "o driver do ST-LINK esta instalado.")
         elif re.search(r"init mode failed|unable to connect|Error connecting DP|target voltage", text, re.I):
             msg = ("O ST-LINK nao conseguiu falar com a placa. " +
                    (self.board.get("flash_hint") or "Confira os fios SWD e a alimentacao.") +
@@ -250,9 +253,13 @@ class SwdPort:
         self.sock.sendall(data)
 
     def close(self):
-        if self.closed:
-            return
-        self.closed = True
+        with self._close_lock:          # a queda (leitura) e o Desconectar podem chegar juntos
+            if self.closed:
+                return
+            self.closed = True
+            self._close()
+
+    def _close(self):
         for s in (self.sock, self.tcl):
             if s is None:
                 continue
