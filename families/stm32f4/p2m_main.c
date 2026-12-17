@@ -461,7 +461,12 @@ static void arm(int by_host)         /* liga as saidas; os blocos recomecam do i
 #ifdef P2M_TIM1_BDTR
     TIM1->SR = ~TIM_SR_BIF;          /* break de quando estava desarmada nao conta */
     TIM1->BDTR |= TIM_BDTR_MOE;      /* libera as saidas do TIM1 (os pinos ainda estao em 0) */
-    if (!(TIM1->BDTR & TIM_BDTR_MOE)) {        /* o break ficou ativo agora: o hardware segura */
+    /* A escrita do MOE age no sinal assincrono; a leitura mostra o sinal ja sincronizado,
+     * que so chega a 1 alguns ciclos do timer depois (nota do TIMx_BDTR no manual de
+     * referencia). Ler na hora dava "nao armou" sem break nenhum: espera ate ~1 us. */
+    uint32_t t_moe = DWT->CYCCNT;
+    while (!(TIM1->BDTR & TIM_BDTR_MOE) && DWT->CYCCNT - t_moe < P2M_SYSCLK_HZ / 1000000u) { }
+    if (!(TIM1->BDTR & TIM_BDTR_MOE)) {        /* continua 0: o break esta ativo e o hardware segura */
         __enable_irq();
         disarm_reason = "nao armou: a entrada de break esta ativa";
         return;
