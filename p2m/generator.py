@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -265,16 +266,30 @@ def _uses_current_time(cs: CScript | None) -> bool:
                for code in cs.code.values())
 
 
-def _time_freeze_after(ts: float) -> float:
-    """Segundos armado ate CurrentTime (float de 32 bits, steps*Ts) ficar parado num passo:
-    e quando o espaco entre dois floats vizinhos (2^(e-23)) passa de Ts."""
-    return 2.0 ** math.ceil(math.log2(ts * 2 ** 23))
+def current_time_limits(ts: float, frac: float = 0.10) -> tuple[float, float]:
+    """Na placa, CurrentTime = (float)passos * (float)Ts, em float de 32 bits. Na faixa
+    [2^k, 2^(k+1)) s, os floats vizinhos distam u = 2^(k-23); cada passo avanca floor(q)*u ou
+    ceil(q)*u, com q = Ts/u (exato enquanto passos < 2^24, o que vale ate o tempo parar).
+    Retorna (idade em que um intervalo medido com CurrentTime erra mais que frac,
+             idade em que o tempo fica parado num passo), em segundos.
+    Conferido contra simulacao direta em docs/currenttime_float32.py."""
+    ts_f = struct.unpack("f", struct.pack("f", ts))[0]
+    t_err = None
+    for k in range(-30, 64):
+        u = 2.0 ** (k - 23)
+        q = ts_f / u
+        if q < 1:                                  # passo menor que u: alguns passos nao andam
+            return (t_err if t_err is not None else 2.0 ** k), 2.0 ** k
+        lo, hi = math.floor(q) * u, math.ceil(q) * u
+        if t_err is None and max(ts / lo - 1, 1 - ts / hi) > frac:
+            t_err = 2.0 ** k
+    return float("inf"), float("inf")
 
 
 def _fmt_duration(sec: float) -> str:
     if sec < 120:
         return f"{sec:.0f} s"
-    if sec < 2 * 3600:
+    if sec < 3600:
         return f"{sec / 60:.1f} min".replace(".", ",")
     return f"{sec / 3600:.1f} h".replace(".", ",")
 
@@ -314,11 +329,14 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")
         if b.kind == "cscript" and _uses_current_time(b.cs):
+            t_err, t_stop = current_time_limits(ts)
             warnings.append(
                 f"{b.name}: usa CurrentTime, que na placa e float de 32 bits e perde precisao com o "
-                f"tempo armado. Apos ~{_fmt_duration(_time_freeze_after(ts))} ele fica parado em "
-                f"alguns passos e pula em outros; seno ou intervalo feitos com ele distorcem. "
-                f"Para seno, use um acumulador de fase (README, 'CurrentTime na placa').")
+                f"tempo armado. Um intervalo medido com ele (CurrentTime - t_anterior) passa de 10 % "
+                f"de erro apos ~{_fmt_duration(t_err)}; apos ~{_fmt_duration(t_stop)} o tempo fica "
+                f"parado em alguns passos (intervalo zero: divisao por zero) e um seno feito com ele "
+                f"distorce. Para seno, use oscilador por rotacao ou acumulador de fase; para "
+                f"intervalos, conte passos (README, 'CurrentTime na placa').")
     clk = board["timer_clk_mhz"] * 1e6
     counts = clk * ts
     arr = round(counts) - 1

@@ -210,6 +210,7 @@ os blocos do estado inicial e liga as saídas.
 | botão azul da Nucleo (B1, PC13), se o pino estiver livre | desarma |
 | entrada analógica fora do `limite` | **para** até reiniciar (o painel mostra a entrada e o valor) |
 | estouro de tempo, `SetErrorMessage`, erro do Coder | **para** até reiniciar |
+| saída de um bloco vira NaN ou infinito (erro numérico, ex.: divisão por zero) | **para** antes de escrever nos pinos (o painel mostra o sinal) |
 | falha grave do processador (HardFault: ponteiro inválido, pilha estourada) | **para** na hora e avisa o painel |
 | a tarefa deixa de rodar (travou) | o **watchdog** (IWDG, ~3 períodos, no mínimo 0,25 s) reinicia a placa, que volta **parada** e avisa |
 
@@ -259,28 +260,58 @@ Não suportado (só existe na simulação): estados contínuos, zero-crossings,
 
 ### CurrentTime na placa
 
-No PLECS, `CurrentTime` é double. Na placa, é float de 32 bits (passos × Ts,
-contados desde que a placa foi armada), e a precisão cai com o tempo ligado.
-Depois de um tempo, ele fica parado em alguns passos e pula em outros:
+No PLECS, `CurrentTime` é double. Na placa, é float de 32 bits: passos × Ts,
+contados desde que a placa foi armada (desarmar e armar zera). O tempo nunca anda
+para trás, mas a resolução cai com o tempo armado:
 
-| Ts | Começa a parar após |
-|---|---|
-| 20 µs | 4,3 min |
-| 50 µs | 8,5 min |
-| 100 µs | 17 min |
+| Ts | Um intervalo medido com ele erra > 10 % após | Fica parado em alguns passos após |
+|---|---|---|
+| 20 µs | 32 s | 4,3 min |
+| 50 µs | 2,1 min | 8,5 min |
+| 100 µs | 4,3 min | 17,1 min |
+| 1 ms | 34 min | 4,6 h |
 
-Ao gerar, a ferramenta avisa quando um C-Script usa `CurrentTime`.
+Ao gerar, a ferramenta avisa, com os tempos do Ts do projeto, quando um C-Script
+usa `CurrentTime`. Efeito por uso (números com Ts = 50 µs):
 
-- **Fica bem:** partida e rampas nos primeiros segundos (`if (CurrentTime > 0.1)`).
-- **Distorce:** seno ou cosseno feito com o tempo (`sin(2*M_PI*60*CurrentTime)`),
-  intervalos (`CurrentTime - t_anterior`) e eventos com `fmod(CurrentTime, T)`.
-  Com Ts = 50 µs, um seno de 60 Hz erra ~20 % do pico depois de 1 h.
+- **Fica bem:** partida e rampas (`if (CurrentTime > 0.1)`). Como o tempo nunca
+  diminui, só o instante do disparo perde resolução.
+- **Distorce:** seno feito com o tempo (`sin(2*M_PI*60*CurrentTime)`): erra ~2 % do
+  pico após 8,5 min e ~20 % após 1 h. Eventos com `fmod(CurrentTime, T)` atrasam ou
+  se perdem.
+- **Perigoso:** intervalos e derivadas (`x / (CurrentTime - t_anterior)`): erro de
+  ~6 % após 1 min e ~64 % após 4,3 min. Quando o tempo para, o intervalo dá zero e
+  a conta dá infinito ou NaN. O firmware então para tudo (ver Segurança), mas o
+  controle já falhou.
 - **Não afeta:** o código do PLECS Coder, o ritmo da tarefa, o painel e o
-  osciloscópio. Todos eles usam contadores inteiros.
+  osciloscópio. Todos usam contadores inteiros. O bloco Sine Wave gerado pelo Coder
+  nem usa o tempo: ele é um oscilador por rotação.
 
-Para seno, use um **acumulador de fase**: funciona igual no PLECS e na placa,
-sem degrau, por horas. A frequência sai ~2 ppm abaixo, menos que o erro do
-cristal da placa. No bloco, declare 1 estado discreto e o Sample time igual a Ts:
+Alternativas sem tempo absoluto (funcionam igual no PLECS e na placa). Os números
+abaixo vêm de `docs/currenttime_float32.py`, simulando em float de 32 bits com Ts
+de 20 a 100 µs e frequências de 47,3 a 60 Hz.
+
+**Oscilador por rotação** (o mesmo princípio do Sine Wave do Coder), para seno de
+referência. A frequência erra menos de 0,01 ppm e a amplitude é corrigida a cada
+passo. Não chama `sin()` a cada passo. Use 2 estados discretos e Sample time = Ts:
+
+```c
+/* Declarations */  static double c_rot, s_rot;
+/* Start  */  c_rot = cos(2*M_PI*60.0*SampleTimePeriod(0));
+              s_rot = sin(2*M_PI*60.0*SampleTimePeriod(0));
+              DiscState(0) = 0;  DiscState(1) = 1;          /* seno, cosseno */
+/* Output */  Output(0) = DiscState(0);
+/* Update */  {
+                double k = 1.5 - 0.5*(DiscState(0)*DiscState(0) + DiscState(1)*DiscState(1));
+                double x = DiscState(0)*k, y = DiscState(1)*k;   /* corrige a amplitude */
+                DiscState(0) = c_rot*x + s_rot*y;
+                DiscState(1) = c_rot*y - s_rot*x;
+              }
+```
+
+**Acumulador de fase**, quando o ângulo é necessário (transformadas abc/dq). A
+frequência erra de 0,3 a 14 ppm, conforme f e Ts, e a amplitude é exata. Use 1
+estado discreto:
 
 ```c
 /* Start  */  DiscState(0) = 0;
@@ -289,8 +320,9 @@ cristal da placa. No bloco, declare 1 estado discreto e o Sample time igual a Ts
               if (DiscState(0) >= 2*M_PI) DiscState(0) -= 2*M_PI;
 ```
 
-Para intervalos e eventos periódicos, conte passos num estado discreto: some 1
-a cada passo e, ao chegar em `N = T/Ts`, dispare o evento e volte a 0.
+**Intervalos e eventos periódicos:** conte passos num estado discreto. Some 1 a
+cada passo e, ao chegar em `N = T/Ts`, dispare o evento e volte a 0. O intervalo
+é `N × SampleTimePeriod(0)`, exato.
 
 ## Estrutura
 
@@ -309,4 +341,5 @@ boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 ```

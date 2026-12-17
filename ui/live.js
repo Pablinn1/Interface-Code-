@@ -17,8 +17,9 @@ function fmtT(s) {
   if (a < 1) return fmt(s * 1e3) + " ms";
   return fmt(s) + " s";
 }
+/* sinal NaN/infinito chega como null (JSON): Number.isFinite nao o confunde com 0 */
 function fmtV(v) {
-  if (!isFinite(v)) return "—";
+  if (!Number.isFinite(v)) return "—";
   const a = Math.abs(v);
   if (a !== 0 && (a < 1e-3 || a >= 1e5)) return v.toExponential(3).replace(".", ",");
   return (+v.toPrecision(5)).toLocaleString("pt-BR", { maximumFractionDigits: 6 });
@@ -264,7 +265,7 @@ async function fetchScope() {
 
 function chStats(arr) {
   let mn = Infinity, mx = -Infinity, sum = 0, sq = 0, n = 0;
-  for (const v of arr) { if (!isFinite(v)) continue; mn = Math.min(mn, v); mx = Math.max(mx, v); sum += v; sq += v * v; n++; }
+  for (const v of arr) { if (!Number.isFinite(v)) continue; mn = Math.min(mn, v); mx = Math.max(mx, v); sum += v; sq += v * v; n++; }
   return n ? { mn, mx, avg: sum / n, rms: Math.sqrt(sq / n), pp: mx - mn } : null;
 }
 
@@ -295,7 +296,7 @@ function scopeGeom() {
   const pad = { l: 64, r: 14, t: 12, b: 30 };
   const vis = d ? d.data.map((a, k) => k).filter(k => !L.hidden[chNames()[k]]) : [];
   let lo = Infinity, hi = -Infinity;
-  for (const k of vis) for (const v of d.data[k]) if (isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (const k of vis) for (const v of d.data[k]) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   if (!isFinite(lo)) { lo = 0; hi = 1; }
   if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
   const m = (hi - lo) * 0.08; lo -= m; hi += m;
@@ -357,9 +358,12 @@ function drawScope() {
   for (const k of g.vis) {
     c.strokeStyle = SERIES[k % 8];
     c.beginPath();
+    let pen = false;                 /* amostra invalida: interrompe a linha */
     d.data[k].forEach((v, i) => {
+      if (!Number.isFinite(v)) { pen = false; return; }
       const x = g.x((i - d.pre) * d.dt), y = g.y(v);
-      i ? c.lineTo(x, y) : c.moveTo(x, y);
+      pen ? c.lineTo(x, y) : c.moveTo(x, y);
+      pen = true;
     });
     c.stroke();
   }
@@ -371,6 +375,7 @@ function drawScope() {
     c.strokeStyle = "#1d2530"; c.lineWidth = 1;
     c.beginPath(); c.moveTo(Math.round(x) + 0.5, g.pad.t); c.lineTo(Math.round(x) + 0.5, g.H - g.pad.b); c.stroke();
     for (const k of g.vis) {
+      if (!Number.isFinite(d.data[k][i])) continue;
       c.fillStyle = SERIES[k % 8]; c.strokeStyle = "#fff"; c.lineWidth = 2;
       c.beginPath(); c.arc(x, g.y(d.data[k][i]), 4.5, 0, 7); c.fill(); c.stroke();
     }
@@ -389,7 +394,7 @@ function exportCsv() {
   const names = chNames().slice(0, d.ch);
   let out = "t_s;" + names.join(";") + "\r\n";
   for (let i = 0; i < d.n; i++)
-    out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => d.data[k][i].toPrecision(7))].join(";").replace(/\./g, ",") + "\r\n";
+    out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => Number.isFinite(d.data[k][i]) ? d.data[k][i].toPrecision(7) : "")].join(";").replace(/\./g, ",") + "\r\n";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([out], { type: "text/csv" }));
   a.download = `captura_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;

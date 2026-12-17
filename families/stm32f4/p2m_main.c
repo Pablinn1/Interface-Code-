@@ -65,6 +65,7 @@ static volatile uint32_t overruns;
 static volatile int stopped;                              /* falha: ate reiniciar */
 static const char * volatile stop_reason;
 static volatile int stop_sig = -1;                        /* entrada fora do limite */
+static volatile int stop_ysig = -1;                       /* saida NaN ou infinito  */
 static volatile float stop_val;
 static volatile int armed;                                /* saidas ligadas       */
 static volatile int armed_by_host;                        /* exige sinal de vida  */
@@ -319,6 +320,18 @@ static void uart_putbytes(const void *p, uint32_t n)
 }
 
 /* ------------------------------------------------------------- saidas */
+/* saida de bloco NaN ou infinito (erro numerico, ex.: divisao por zero): indice ou -1.
+ * Sem a checagem, +infinito vira duty 100 % e NaN vira duty 0 por acaso (conversao
+ * indefinida em C). Olha so os bits (expoente todo em 1): barato tambem sem FPU. */
+static int bad_output(void)
+{
+    for (int i = 0; i < P2M_NUM_Y; i++) {
+        union { float f; uint32_t u; } c = { .f = p2m_y[i] };
+        if ((c.u & 0x7F800000u) == 0x7F800000u) return i;
+    }
+    return -1;
+}
+
 static void outputs_write(void)
 {
     for (int k = 0; k < P2M_NUM_PWM; k++) {
@@ -488,7 +501,16 @@ static inline void task_step(void)
         p2m_model_step();
         uint32_t cyc = DWT->CYCCNT - c0;
         p2m_time = (float)(++steps) * P2M_TS;
-        if (armed) outputs_write();   /* um bloco pode ter parado tudo (p2m_fault) */
+        if (armed) {                  /* um bloco pode ter parado tudo (p2m_fault) */
+            int bad = bad_output();
+            if (bad < 0) {
+                outputs_write();
+            } else {
+                if (!stopped) { stop_ysig = bad; stop_val = p2m_y[bad]; }
+                safe_stop("saida de bloco invalida (NaN ou infinito), erro numerico "
+                          "como divisao por zero");
+            }
+        }
         calc_cyc_last = cyc;
         if (cyc > calc_cyc_max) calc_cyc_max = cyc;
     }
@@ -693,6 +715,9 @@ static void telemetry(void)
         if (stop_sig >= 0) {
             uart_puts(": "); uart_puts(p2m_u_names[stop_sig]);
             uart_puts(" = "); uart_putg(stop_val);
+        } else if (stop_ysig >= 0) {
+            uart_puts(": "); uart_puts(p2m_y_names[stop_ysig]);
+            uart_puts(" = "); uart_putg(stop_val);
         }
         uart_putc('\n');
     }
@@ -802,6 +827,7 @@ void HardFault_Handler(void)
     armed = 0;
     stopped = 1;
     stop_sig = -1;
+    stop_ysig = -1;
     stop_reason = "falha grave do processador (HardFault): ponteiro invalido, divisao "
                   "ou pilha estourada no codigo dos blocos";
     uint32_t t = DWT->CYCCNT - P2M_SYSCLK_HZ, t_led = t;

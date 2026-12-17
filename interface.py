@@ -33,6 +33,17 @@ from p2m.service import (default_output, describe_block, describe_board,  # noqa
                          describe_coder, describe_model, normalize_project,
                          list_boards, plan_summary, prepare)
 
+def _finite(o):
+    """Troca NaN/infinito por None (null): JSON padrao nao aceita, e o navegador recusaria."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
 WORKSPACE = Path.home() / "Documents" / "plecs2mcu"
@@ -198,8 +209,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, obj, code=200):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
-                   "application/json; charset=utf-8")
+        try:
+            body = json.dumps(obj, ensure_ascii=False, allow_nan=False)
+        except ValueError:    # NaN/infinito de um sinal: o navegador nao le; vira null
+            body = json.dumps(_finite(obj), ensure_ascii=False, allow_nan=False)
+        self._send(code, body.encode("utf-8"), "application/json; charset=utf-8")
 
     # -- GET: arquivos da interface
     def do_GET(self):
