@@ -105,6 +105,8 @@ table.io select.pin { width: 260px; }
 .opts .field input { width: 92px; }
 .opts .field select { width: 130px; }
 .opts .note { color: var(--muted); font-size: 12px; max-width: 280px; padding-bottom: 6px; }
+#brkBox .opts .field select { width: 220px; }
+#brkBox > .note { display: block; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
 .unused { color: var(--muted); font-style: italic; padding-top: 7px; }
 
 .pinmap { display: flex; flex-wrap: wrap; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }

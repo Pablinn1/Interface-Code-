@@ -65,7 +65,7 @@ o programa fecha sozinho quando a janela é fechada.
 | Placa | Núcleo | Gravação | Painel ao vivo |
 |---|---|---|---|
 | Nucleo-F401RE (`nucleo_f401re`) | Cortex-M4 84 MHz, com FPU | ST-LINK da própria placa (USB) | porta COM do ST-LINK |
-| Blue Pill (`bluepill_f103c8`) | Cortex-M3 72 MHz, **sem FPU** | ST-LINK V2 avulso nos pinos SWD | pelo próprio ST-LINK (SWD), ou adaptador USB-serial no A9/A10 |
+| Blue Pill (`bluepill_f103c8`) | Cortex-M3 72 MHz, **sem FPU** | ST-LINK V2 avulso nos pinos SWD | pelo próprio ST-LINK (SWD), ou adaptador USB-serial no A9/A10 (se não usados no projeto) |
 
 ### Blue Pill (STM32F103C8)
 
@@ -79,9 +79,11 @@ o programa fecha sozinho quando a janela é fechada.
   3,3 V (CH340, CP2102, FT232), RX do adaptador no **A9**, TX no **A10**, GND com
   GND, e a porta COM dele no passo 4.
 - **Pinos:** pelos nomes impressos na placa (`A0`, `B12`, `C13`...). Analógicos:
-  A0–A7, B0, B1. PWM: A8 (TIM1), A6, A7, B0, B1 (TIM3), B6–B9 (TIM4). A0–A3 são do
-  TIM2, que marca o tempo da tarefa, então não fazem PWM. Reservados: A9/A10
-  (serial), A11/A12 (USB da placa), A13/A14 (gravação). O LED é o C13.
+  A0–A7, B0, B1. PWM: A8, A9, A10 (TIM1), A6, A7, B0, B1 (TIM3), B6–B9 (TIM4).
+  PWM complementar: A8+B13, A9+B14, A10+B15; break: B12. A0–A3 são do TIM2, que
+  marca o tempo da tarefa, então não fazem PWM. A9/A10 são da serial: usá-los no
+  projeto desliga a serial, e o painel passa a ir só pelo ST-LINK. Reservados:
+  A11/A12 (USB da placa), A13/A14 (gravação). O LED é o C13.
 - **Sem FPU:** o código do PLECS é em `float`, e sem FPU cada conta é feita em
   software, bem mais devagar que na F401. Funciona bem com controle e planta média
   a 50–100 µs. Confira o **tempo de cálculo** no painel e aumente o período se
@@ -145,7 +147,9 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`) |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
-| `sincronizar` | (numa saída `pwm`/`analogica` triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
+| saída `pwm_complementar` | braço de duas chaves no TIM1: `pino` (CHx, chave de cima) + `pino_n` (CHxN, chave de baixo) + `tempo_morto` (s, obrigatório); `faixa`, `freq_pwm`, `portadora` e `sincronizar` como no `pwm` (veja abaixo) |
+| `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
+| `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
 | `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco |
 | `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
@@ -194,11 +198,13 @@ qualquer placa (na Nucleo também funciona, mas lá a porta COM já basta).
   ele se desconecta sozinho, grava e reconecta.
 - O OpenOCD fecha junto com o programa, mesmo se a janela for fechada à força:
   o ST-LINK não fica preso.
-- A serial continua funcionando ao mesmo tempo (adaptador USB-serial ou VCP).
+- A serial continua funcionando ao mesmo tempo (adaptador USB-serial ou VCP),
+  exceto na Blue Pill com A9/A10 usados no projeto: aí a serial nem é compilada.
 
 ### Segurança (armar, desarmar, falhas)
 
-A placa **parte desarmada**: pinos de PWM em 0 (saída comum, não ficam soltos),
+A placa **parte desarmada**: pinos de PWM em 0 (saída comum, não ficam soltos;
+no PWM complementar, os dois pinos do par),
 saídas digitais em 0 e os blocos parados. As entradas continuam sendo lidas, então dá
 para conferir os sensores no painel antes de ligar. **Armar** (painel ao vivo) reinicia
 os blocos do estado inicial e liga as saídas.
@@ -209,6 +215,8 @@ os blocos do estado inicial e liga as saídas.
 | painel 1 s sem responder (cabo, PC travado, programa fechado) | desarma (só quando foi armada pelo painel) |
 | botão azul da Nucleo (B1, PC13), se o pino estiver livre | desarma |
 | entrada analógica fora do `limite` | **para** até reiniciar (o painel mostra a entrada e o valor) |
+| entrada de `break` ativa, com a placa armada | o **timer** desliga o PWM do TIM1 na hora (hardware); a placa **para** até reiniciar |
+| entrada de `break` ativa ao armar | não arma (o painel mostra o motivo) |
 | estouro de tempo, `SetErrorMessage`, erro do Coder | **para** até reiniciar |
 | saída de um bloco vira NaN ou infinito (erro numérico, ex.: divisão por zero) | **para** antes de escrever nos pinos (o painel mostra o sinal) |
 | falha grave do processador (HardFault: ponteiro inválido, pilha estourada) | **para** na hora e avisa o painel |
@@ -219,7 +227,8 @@ os blocos do estado inicial e liga as saídas.
 não use com conversor de potência de verdade.
 
 Os limites são checados a cada período (a resposta leva até um período da tarefa):
-servem de última linha de defesa, não substituem proteção por hardware. Durante o
+servem de última linha de defesa, não substituem proteção por hardware (para isso
+existe o break, abaixo). Durante o
 reset e a gravação os pinos ficam soltos por alguns milissegundos: ponha um resistor
 de pull-down (ex.: 10 kΩ) na entrada do driver de gate.
 
@@ -246,6 +255,52 @@ ADC             disparado pelo TIM2: a leitura fica centrada no vale (ou no pico
   portadora (preload).
 - Um PWM só por projeto comanda a tarefa (TIM1, TIM3 ou TIM4). Sem a opção, nada
   muda: o TIM2 corre solto como antes.
+
+### PWM complementar e break
+
+Para braços de ponte (meia-ponte, ponte H, inversor trifásico), a saída
+**PWM complementar** usa o par CHx/CHxN do TIM1. O pino principal (CHx) comanda a
+chave de cima com o duty pedido; o pino N (CHxN), a de baixo, no resto do período.
+O tempo morto entre as duas é inserido pelo próprio timer.
+
+| Par (CHx + CHxN) | Nucleo-F401RE | Blue Pill |
+|---|---|---|
+| canal 1 | D7 (PA8) + D11 (PA7) ou PB13 | A8 + B13 |
+| canal 2 | D8 (PA9) + A3 (PB0) ou PB14 | A9 + B14 |
+| canal 3 | D2 (PA10) + PB1 ou PB15 | A10 + B15 |
+| break (BKIN) | D12 (PA6) ou PB12 | B12 |
+
+- **Tempo morto obrigatório**, o mesmo para todas as saídas do TIM1 (MOSFET: em
+  geral 0,2–1 µs; IGBT: 1–3 µs). Máximo: 12 µs na Nucleo e 14 µs na Blue Pill.
+  É arredondado para cima no passo do timer (o resumo mostra o valor real).
+- **Estados:** desarmada, as duas chaves ficam desligadas. Armada com duty 0, a de
+  baixo fica ligada o período todo (é o que um braço faz); com duty 1, a de cima.
+- O tempo morto come um pouco de cada pulso: cada saída perde `tempo morto ÷
+  período` de duty. Com 20 kHz e 1 µs, duty 0,5 dá 48 % em cada pino.
+- Funciona com `portadora`, `sincronizar` e `faixa` como no PWM comum. Os
+  registradores do tempo morto e do break ficam travados (LOCK) depois de ligar:
+  nem um bug no programa muda isso.
+
+**Break:** entrada de falha do TIM1. Ligue nela a saída FAULT do driver ou um
+comparador de sobrecorrente. Com a entrada ativa, o **hardware** do timer leva
+todas as saídas do TIM1 (CHx e CHxN) para 0 na hora, mesmo com o programa
+ocupado ou travado, e a placa para até reiniciar (o painel mostra o motivo). Com a
+entrada ativa a placa não arma.
+
+- `ativo`: `baixo` (padrão; 0 V = falha) ou `alto`. O `resistor` padrão (pull-up
+  para `baixo`, pull-down para `alto`) deixa a entrada inativa com o fio solto;
+  para que fio solto conte como falha, use o resistor oposto, ou um pull externo.
+- Saídas de outros timers e as digitais são desligadas pelo programa logo depois
+  (no máximo um período da tarefa), não pelo hardware.
+- O break não tem filtro interno: um pico de ruído desliga tudo. Em placa com
+  potência, ponha um RC (ex.: 1 kΩ + 1 nF) perto do pino.
+- Sem break, a tela avisa: contra curto e sobrecorrente fica só a proteção por
+  software (até um período da tarefa).
+
+Limites: só drivers com entradas ativas em nível alto (o caso comum: IR2110,
+UCC27211, módulos com HIN/LIN). Como armar liga a chave de baixo na hora (com duty
+0), num conversor síncrono com o capacitor de saída já carregado ela o descarrega:
+parta com tensão de saída em zero ou suba a referência em rampa.
 
 ## Macros do C-Script suportadas
 
@@ -332,7 +387,8 @@ interface.py, ui/         interface grafica (servidor local + HTML)
 p2m/service.py            funcoes comuns a interface e linha de comando
 p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
-p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período)
+p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
+                          tempo morto, break)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
 p2m/toolchain.py          compilação e gravação
 p2m/serial_link.py        painel: serial, simulador

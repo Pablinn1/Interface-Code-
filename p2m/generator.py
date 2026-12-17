@@ -72,6 +72,8 @@ class Plan:
     auto_arm: bool = False         # liga as saidas sozinha ao energizar (sem painel)
     button: str | None = None      # botao da placa que desarma (se o pino estiver livre)
     wdg: tuple = (2, 500)          # watchdog (IWDG): prescaler (PR) e recarga (RLR)
+    brk: dict | None = None        # entrada de break por hardware do timer avancado (TIM1)
+    uart_off: bool = False         # pinos da serial usados por outra coisa: painel so pelo ST-LINK
 
 
 # ---------------------------------------------------------------- carga
@@ -371,10 +373,14 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
     # ---- entradas: pino ou saida de outro bloco
     used: dict[str, str] = {}
     fed: dict[int, str] = {}
+    uart = board["uart"]
 
     def claim(pin, who):
         if pin in board.get("reserved", {}):
-            raise ConfigError(f"{who}: o pino {pin} esta reservado ({board['reserved'][pin]}).")
+            # serial opcional (Blue Pill): os pinos ficam livres e o painel vai pelo ST-LINK
+            if not (uart.get("optional") and pin in (uart["tx"], uart["rx"])):
+                raise ConfigError(f"{who}: o pino {pin} esta reservado ({board['reserved'][pin]}).")
+            plan.uart_off = True
         if pin in used:
             raise ConfigError(f"{who}: o pino {pin} ja esta em uso por {used[pin]}.")
         used[pin] = who
@@ -403,11 +409,10 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
                                  offset=float(e.get("offset", 0.0)),
                                  lim_lo=lim_lo, lim_hi=lim_hi))
         elif fn == "digital":
-            pulls = {"nenhum": 0, "pull-up": 1, "pull-down": 2}
             res = e.get("resistor") or "nenhum"
-            if res not in pulls:
+            if res not in PULLS:
                 raise ConfigError(f"{who}: resistor '{res}' desconhecido. Use nenhum, pull-up ou pull-down.")
-            pull = pulls[res]
+            pull = PULLS[res]
             plan.din.append(dict(pin=pin, sig=s, invert=int(bool(e.get("invertido"))), pull=pull))
         else:
             raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use analogica, digital ou bloco).")
@@ -416,66 +421,34 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
                           "(grupo injetado do ADC). Reduza para 4.")
 
     # ---- saidas para pinos
+    chan_used: dict[tuple, dict] = {}
     for o in proj.get("saidas", []):
         s = _resolve(y, o.get("sinal", 0), "saida", single)
         who = f"saida {s.name}"
         pin = _pin_name(board, o["pino"])
         claim(pin, who)
         fn = o.get("funcao", "pwm")
-        if fn in ("pwm", "analogica"):
-            if fn == "analogica" and board.get("has_dac"):
-                plan.warnings.append(f"{who}: placa tem DAC, mas o gerador ainda usa PWM+RC.")
-            if pin not in board["pwm_out"]:
-                ok = ", ".join(board["pwm_out"])
-                raise ConfigError(f"{who}: {pin} nao tem PWM. Pinos com PWM: {ok}")
-            info = board["pwm_out"][pin]
-            if info["timer"] == board["task_timer"]:
-                raise ConfigError(f"{who}: {info['timer']} e usado para o relogio da tarefa.")
-            try:
-                freq = float(o.get("freq_pwm", 20000))
-            except (TypeError, ValueError):
-                freq = 0.0
-            if not freq > 0:
-                raise ConfigError(f"{who}: frequencia do PWM invalida ({o.get('freq_pwm')}).")
-            center = o.get("portadora", "triangular" if fn == "pwm" else "dente") == "triangular"
-            div = 2 if center else 1
-            parr = round(clk / freq / div) - (0 if center else 1)
-            fmin = clk / div / 65536
-            if parr > 65535:
-                raise ConfigError(f"{who}: {freq:g} Hz e baixo demais para o timer de 16 bits "
-                                  f"(minimo {fmin:.0f} Hz com portadora "
-                                  f"{'triangular' if center else 'dente'}).")
-            if parr < 20:
-                raise ConfigError(f"{who}: {freq:g} Hz e alto demais: o duty ficaria com menos de "
-                                  f"20 degraus (maximo ~{clk / div / 20 / 1e3:.0f} kHz).")
-            prev = plan.pwmtim.get(info["timer"])
-            if prev and (prev["arr"], prev["center"]) != (parr, center):
-                raise ConfigError(f"{who}: {info['timer']} ja foi configurado com outra "
-                                  "frequencia/portadora por outra saida do mesmo timer.")
-            plan.pwmtim[info["timer"]] = dict(arr=parr, center=center)
-            lo, hi = o.get("faixa", [0.0, board["adc_vref"] if fn == "analogica" else 1.0])
-            if float(lo) == float(hi):
-                raise ConfigError(f"{who}: a faixa vai de {lo} a {hi}; os dois valores precisam ser "
-                                  "diferentes (o primeiro vira 0 % e o segundo 100 %).")
-            plan.pwm.append(dict(pin=pin, sig=s, timer=info["timer"], ch=info["ch"],
-                                 af=info["af"], lo=float(lo), hi=float(hi), fn=fn, freq=freq))
-            sync = o.get("sincronizar") or ""
-            if sync:
-                if sync not in SYNC_POINTS:
-                    raise ConfigError(f"{who}: sincronizar '{sync}' desconhecido. Use "
-                                      f"{' ou '.join(SYNC_POINTS)}.")
-                if not center:
-                    raise ConfigError(f"{who}: para sincronizar o ADC, use a portadora triangular "
-                                      "(com dente de serra nao ha um ponto fixo longe do chaveamento).")
-                if plan.sync:
-                    raise ConfigError(f"{who} ({pin}): so um PWM pode comandar a tarefa e o ADC; "
-                                      f"{plan.sync['who']} ({plan.sync['pin']}) ja faz isso.")
-                plan.sync = dict(timer=info["timer"], point=sync, parr=parr, who=who, pin=pin,
-                                 freq=freq)
+        if fn in PWM_FUNCS:
+            _pwm_output(plan, board, clk, o, s, who, pin, fn, claim, chan_used)
         elif fn == "digital":
             plan.dout.append(dict(pin=pin, sig=s, thr=float(o.get("limiar", 0.5))))
         else:
-            raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use pwm, analogica ou digital).")
+            raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use pwm, pwm_complementar, "
+                              "analogica ou digital).")
+
+    # ---- protecao por hardware (break do timer avancado)
+    if proj.get("break"):
+        _break_input(plan, board, proj["break"], claim)
+    if any(p.get("npin") for p in plan.pwm) and not plan.brk and board.get("break_in"):
+        plan.warnings.append(
+            "PWM complementar sem break por hardware: contra curto ou sobrecorrente, so a "
+            "protecao por software (reage em ate 1 periodo da tarefa). Ligue a saida de falha "
+            f"do driver ou um comparador de corrente num pino de break ({', '.join(board['break_in'])}).")
+    if plan.uart_off:
+        plan.warnings.append(
+            f"os pinos {uart['tx']}/{uart['rx']} da serial ({uart['usart']}) foram usados no projeto: a "
+            "serial da placa fica desligada e o painel ao vivo funciona so pelo ST-LINK "
+            "(cabo de gravacao).")
 
     for s in u:
         if s.flat not in fed:
@@ -535,8 +508,203 @@ def _limits(who: str, lim) -> tuple[float | None, float | None]:
     return lo, hi
 
 
+PULLS = {"nenhum": 0, "pull-up": 1, "pull-down": 2}
+PWM_FUNCS = ("pwm", "analogica", "pwm_complementar")
+CARRIERS = ("triangular", "dente")
+BRK_LEVELS = ("baixo", "alto")
+DEAD_MAX_TICKS = 1008          # maior tempo morto que o campo DTG do timer representa
+
+
+def complementary_pairs(board: dict) -> dict[str, list[str]]:
+    """Pino do canal (CHx) -> pinos que podem ser a saida complementar dele (CHxN)."""
+    out: dict[str, list[str]] = {}
+    for pin, v in board["pwm_out"].items():
+        ns = [n for n, w in board.get("pwm_out_n", {}).items()
+              if (w["timer"], w["ch"]) == (v["timer"], v["ch"])]
+        if ns:
+            out[pin] = ns
+    return out
+
+
+def dead_time_dtg(ticks: int) -> tuple[int, int]:
+    """Tempo morto em contagens do clock do timer -> (campo DTG do TIMx_BDTR, contagens reais).
+
+    Formato igual no F1 e no F4 (com CKD = 0): 0..127 contagens de 1 em 1, 128..254 de 2 em 2,
+    256..504 de 8 em 8 e 512..1008 de 16 em 16. Arredonda para cima: nunca menos que o pedido.
+    """
+    if not 1 <= ticks <= DEAD_MAX_TICKS:
+        raise ValueError(f"tempo morto fora da faixa: {ticks} contagens")
+    if ticks <= 127:
+        return ticks, ticks
+    if ticks <= 254:
+        n = -(-ticks // 2)
+        return 0x80 | (n - 64), 2 * n
+    if ticks <= 504:
+        n = -(-ticks // 8)
+        return 0xC0 | (n - 32), 8 * n
+    n = -(-ticks // 16)
+    return 0xE0 | (n - 32), 16 * n
+
+
+def _dead_time(who: str, raw, clk: float, period_ticks: int) -> dict:
+    if raw is None or raw == "":
+        raise ConfigError(
+            f"{who}: informe o tempo morto (tempo_morto, em segundos; ex.: 1e-6 = 1 us). Ele impede "
+            "que as duas chaves do braco conduzam juntas: use o que pedem o driver e as chaves "
+            "(MOSFET: em geral 0,2 a 1 us; IGBT: 1 a 3 us).")
+    try:
+        dt = float(raw)
+    except (TypeError, ValueError):
+        dt = float("nan")
+    if not math.isfinite(dt) or dt <= 0:
+        raise ConfigError(f"{who}: tempo morto invalido ({raw}); precisa ser maior que zero.")
+    ticks = max(1, math.ceil(dt * clk - 1e-6))
+    if ticks > DEAD_MAX_TICKS:
+        raise ConfigError(f"{who}: tempo morto de {dt * 1e6:g} us e maior que o maximo do timer "
+                          f"({DEAD_MAX_TICKS / clk * 1e6:.1f} us).")
+    dtg, real = dead_time_dtg(ticks)
+    if 2 * real >= period_ticks:
+        raise ConfigError(f"{who}: o tempo morto ({real / clk * 1e6:.3g} us) ocupa metade do periodo "
+                          "do PWM ou mais: as chaves quase nao ligariam. Use um tempo morto menor ou "
+                          "um PWM mais lento.")
+    return dict(dtg=dtg, ticks=real, s=real / clk, frac=real / period_ticks)
+
+
+def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: str, pin: str,
+                fn: str, claim, chan_used: dict):
+    """Saida PWM: duty direto, tensao media (PWM + RC) ou par complementar com tempo morto."""
+    comp = fn == "pwm_complementar"
+    if fn == "analogica" and board.get("has_dac"):
+        plan.warnings.append(f"{who}: placa tem DAC, mas o gerador ainda usa PWM+RC.")
+    if pin not in board["pwm_out"]:
+        ok = ", ".join(board["pwm_out"])
+        raise ConfigError(f"{who}: {pin} nao tem PWM. Pinos com PWM: {ok}")
+    info = board["pwm_out"][pin]
+    tim, ch = info["timer"], info["ch"]
+    if tim == board["task_timer"]:
+        raise ConfigError(f"{who}: {tim} e usado para o relogio da tarefa.")
+    npin = naf = None
+    if comp:
+        pairs = complementary_pairs(board)
+        if pin not in pairs:
+            ok = "; ".join(f"{p} com {' ou '.join(n)}" for p, n in pairs.items())
+            raise ConfigError(f"{who}: {pin} ({tim} CH{ch}) nao tem saida complementar. " +
+                              (f"Pares nesta placa: {ok}." if ok
+                               else "Esta placa ainda nao tem PWM complementar."))
+        if tim != "TIM1":
+            raise ConfigError(f"{who}: o firmware so faz PWM complementar no TIM1 (este pino e do {tim}).")
+        opts = pairs[pin]
+        if not o.get("pino_n"):
+            raise ConfigError(f"{who}: falta o pino complementar (pino_n) de {pin}: use "
+                              f"{' ou '.join(opts)}.")
+        npin = _pin_name(board, o["pino_n"])
+        if npin not in opts:
+            raise ConfigError(f"{who}: {npin} nao e a saida complementar de {pin} ({tim} CH{ch}N): "
+                              f"use {' ou '.join(opts)}.")
+        claim(npin, f"{who} (complementar)")
+        naf = board["pwm_out_n"][npin]["af"]
+    try:
+        freq = float(o.get("freq_pwm", 20000))
+    except (TypeError, ValueError):
+        freq = 0.0
+    if not freq > 0 or not math.isfinite(freq):
+        raise ConfigError(f"{who}: frequencia do PWM invalida ({o.get('freq_pwm')}).")
+    carrier = o.get("portadora") or ("dente" if fn == "analogica" else "triangular")
+    if carrier not in CARRIERS:
+        raise ConfigError(f"{who}: portadora '{carrier}' desconhecida. Use triangular ou dente.")
+    center = carrier == "triangular"
+    div = 2 if center else 1
+    parr = round(clk / freq / div) - (0 if center else 1)
+    fmin = clk / div / 65536
+    if parr > 65535:
+        raise ConfigError(f"{who}: {freq:g} Hz e baixo demais para o timer de 16 bits "
+                          f"(minimo {fmin:.0f} Hz com portadora {carrier}).")
+    if parr < 20:
+        raise ConfigError(f"{who}: {freq:g} Hz e alto demais: o duty ficaria com menos de "
+                          f"20 degraus (maximo ~{clk / div / 20 / 1e3:.0f} kHz).")
+    dead = _dead_time(who, o.get("tempo_morto"), clk, 2 * parr if center else parr + 1) if comp else None
+    prev = plan.pwmtim.get(tim)
+    if prev and (prev["arr"], prev["center"]) != (parr, center):
+        raise ConfigError(f"{who}: {tim} ja foi configurado com outra "
+                          "frequencia/portadora por outra saida do mesmo timer.")
+    first_dead = bool(dead) and not (prev and prev.get("dead"))
+    if dead and not first_dead and prev["dead"]["dtg"] != dead["dtg"]:
+        raise ConfigError(f"{who}: o {tim} tem um tempo morto so para todos os canais, e outra saida "
+                          f"complementar dele usa {prev['dead']['s'] * 1e6:.3g} us. Use o mesmo valor.")
+    t = plan.pwmtim.setdefault(tim, dict(arr=parr, center=center))
+    if dead:
+        t["dead"] = dead
+    lo, hi = o.get("faixa", [0.0, board["adc_vref"] if fn == "analogica" else 1.0])
+    if float(lo) == float(hi):
+        raise ConfigError(f"{who}: a faixa vai de {lo} a {hi}; os dois valores precisam ser "
+                          "diferentes (o primeiro vira 0 % e o segundo 100 %).")
+    # um canal do timer tem um so registrador de duty: dois pinos dele so com o mesmo sinal
+    mine = (s.flat, float(lo), float(hi), fn)
+    used_ch = chan_used.setdefault((tim, ch), dict(mine=mine, who=who, pin=pin))
+    if used_ch["mine"] != mine:
+        raise ConfigError(f"{who} ({pin}): o canal CH{ch} do {tim} ja e usado por {used_ch['who']} "
+                          f"({used_ch['pin']}); cada canal tem um duty so.")
+    plan.pwm.append(dict(pin=pin, sig=s, timer=tim, ch=ch, af=info["af"], lo=float(lo),
+                         hi=float(hi), fn=fn, freq=freq, npin=npin, naf=naf, dead=dead))
+    if first_dead and dead["frac"] > 0.05:
+        plan.warnings.append(
+            f"{who}: o tempo morto ({dead['s'] * 1e6:.3g} us) e {dead['frac'] * 100:.1f} % do periodo "
+            f"do PWM: cada saida do par fica ligada ~{dead['frac'] * 100:.1f} % do periodo a menos que "
+            "o duty pedido. Confira se precisa de tanto.")
+    if first_dead and dead["s"] < 100e-9:
+        plan.warnings.append(
+            f"{who}: tempo morto muito curto ({dead['s'] * 1e9:.0f} ns). Confira o atraso do driver e o "
+            "tempo de desligamento das chaves: curto demais = as duas conduzem juntas por um instante.")
+    sync = o.get("sincronizar") or ""
+    if sync:
+        if sync not in SYNC_POINTS:
+            raise ConfigError(f"{who}: sincronizar '{sync}' desconhecido. Use "
+                              f"{' ou '.join(SYNC_POINTS)}.")
+        if not center:
+            raise ConfigError(f"{who}: para sincronizar o ADC, use a portadora triangular "
+                              "(com dente de serra nao ha um ponto fixo longe do chaveamento).")
+        if plan.sync:
+            raise ConfigError(f"{who} ({pin}): so um PWM pode comandar a tarefa e o ADC; "
+                              f"{plan.sync['who']} ({plan.sync['pin']}) ja faz isso.")
+        plan.sync = dict(timer=tim, point=sync, parr=parr, who=who, pin=pin, freq=freq)
+
+
+def _break_input(plan: Plan, board: dict, br, claim):
+    """Entrada de break: desliga por hardware, na hora, as saidas do timer avancado."""
+    if not isinstance(br, dict) or not br.get("pino"):
+        raise ConfigError('break: informe o pino (ex.: {"pino": "PB12", "ativo": "baixo"}).')
+    bins = board.get("break_in", {})
+    if not bins:
+        raise ConfigError(f"break: a placa {board['name']} ainda nao tem entrada de break.")
+    pin = _pin_name(board, br["pino"])
+    if pin not in bins:
+        raise ConfigError(f"break: {pin} nao e entrada de break. Pinos de break nesta placa: "
+                          f"{', '.join(bins)}.")
+    claim(pin, "entrada de break")
+    level = br.get("ativo") or "baixo"
+    if level not in BRK_LEVELS:
+        raise ConfigError(f"break: 'ativo' deve ser baixo ou alto (recebi '{level}').")
+    res = br.get("resistor") or ("pull-up" if level == "baixo" else "pull-down")
+    if res not in PULLS:
+        raise ConfigError(f"break: resistor '{res}' desconhecido. Use nenhum, pull-up ou pull-down.")
+    tim = bins[pin]["timer"]
+    if tim != "TIM1":
+        raise ConfigError(f"break: o firmware so usa o break do TIM1 (este pino e do {tim}).")
+    if tim not in plan.pwmtim:
+        pins = ", ".join(p for p, v in board["pwm_out"].items() if v["timer"] == tim)
+        raise ConfigError(f"break: ele desliga as saidas PWM do {tim}, mas nenhuma saida do projeto "
+                          f"usa o {tim} (pinos dele: {pins}).")
+    plan.brk = dict(pin=pin, af=bins[pin]["af"], timer=tim, level=level, high=level == "alto",
+                    res=res, pull=PULLS[res])
+    others = [p["pin"] for p in plan.pwm if p["timer"] != tim] + [d["pin"] for d in plan.dout]
+    if others:
+        plan.warnings.append(
+            f"break: so as saidas do {tim} desligam na hora, pelo hardware; {', '.join(others)} "
+            "desligam pelo software logo depois (no maximo 1 periodo da tarefa).")
+
+
 SYNC_POINTS = ("vale", "pico")
-SYNC_DESC = {"vale": "no vale da portadora (meio do pulso ligado)",
+SYNC_DESC ={"vale": "no vale da portadora (meio do pulso ligado)",
              "pico": "no pico da portadora (meio do pulso desligado)"}
 
 

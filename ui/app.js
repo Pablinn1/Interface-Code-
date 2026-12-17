@@ -7,7 +7,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 
 const S = {
   boards: [], board: null, blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, step: 1,
-  inCfg: {}, outCfg: {}, ts: null,
+  inCfg: {}, outCfg: {}, ts: null, brk: defBrk(),
   opts: { float: true, stop: true, out: "", arm: false },
   valid: null, validErr: null, job: null, codeTab: null,
 };
@@ -215,7 +215,7 @@ function renameBlock(newName) {
 /* -------------------------------------------------------------- projeto */
 function resetAll() {
   Object.assign(S, { blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, inCfg: {}, outCfg: {}, ts: null,
-    opts: { float: true, stop: true, out: "", arm: false }, valid: null, validErr: null, job: null });
+    brk: defBrk(), opts: { float: true, stop: true, out: "", arm: false }, valid: null, validErr: null, job: null });
   $("#modelPath").value = ""; $("#modelMsg").innerHTML = ""; $("#coderMsg").innerHTML = ""; $("#jobBox").innerHTML = "";
 }
 
@@ -300,6 +300,10 @@ function renderRunSummary() {
     ? `<tr><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="arrow">→</td><td><code>${r.sig}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
     : `<tr><td><code>${r.sig}</code></td><td class="arrow">→</td><td><b>${esc(pinOut(r.pin))}</b> <span class="hint">${r.pin}</span></td><td class="hint">${esc(r.desc)}</td></tr>`).join("") + "</table>";
   if (v.warnings.length) h += msgBox("warn", "<b>Avisos:</b><ul>" + v.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>");
+  if (v.brk) h += msgBox("info", `<b>Break por hardware em ${esc(pinOut(v.brk))}:</b> se a entrada ficar ativa, o ` +
+    "timer desliga o PWM do TIM1 na hora e a placa para até reiniciar. Com ela ativa, a placa não arma.");
+  else if (v.complementary) h += msgBox("warn", "<b>PWM complementar sem break por hardware.</b> Contra curto ou " +
+    "sobrecorrente fica só a proteção por software (até 1 período da tarefa). Veja \"Proteção por hardware\" no passo 2.");
   h += msgBox(v.auto_arm ? "warn" : "info", v.auto_arm
     ? "<b>As saídas ligam sozinhas</b> assim que a placa é energizada (opção avançada do passo 2)."
     : "<b>A placa parte desarmada:</b> saídas em 0 até você clicar em <b>Armar</b> no painel ao vivo. " +
@@ -401,7 +405,8 @@ function bind() {
   $("#wiring").addEventListener("change", onWiringChange);
   $("#boardSel").onchange = async e => {
     if (await setBoard(e.target.value)) {
-      for (const c of [...Object.values(S.inCfg), ...Object.values(S.outCfg)]) c.pino = "";
+      for (const c of [...Object.values(S.inCfg), ...Object.values(S.outCfg)]) { c.pino = ""; c.pino_n = ""; }
+      S.brk.pino = "";
       markDirty(); renderWiring(); scheduleValidate();
     }
   };

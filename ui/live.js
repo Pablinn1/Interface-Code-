@@ -155,7 +155,9 @@ function renderArm() {
     btn = `<button class="big danger" data-act="disarm">Desarmar</button>`;
   } else {
     cls = "off"; state = "○ Desarmada";
-    why = "Saídas em 0; as entradas continuam sendo lidas." + (t.disarm_reason ? ` Último desarme: ${t.disarm_reason}.` : "");
+    const r = t.disarm_reason || "";
+    why = "Saídas em 0; as entradas continuam sendo lidas." + (r.startsWith("nao armou")
+      ? ` Não armou: ${r.replace(/^nao armou:\s*/, "")}.` : r ? ` Último desarme: ${r}.` : "");
     btn = `<button class="big primary" data-act="arm">Armar</button>`;
   }
   const key = cls + "|" + why;

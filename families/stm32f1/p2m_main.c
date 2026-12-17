@@ -20,8 +20,12 @@
  * cristal externo (HSE) e JTAG desligado (SWD continua) para liberar PA15/PB3/PB4.
  * Sem FPU: as contas em float sao feitas em software (mais lentas).
  *
+ * PWM complementar e break: iguais ao F4 (veja families/stm32f4/p2m_main.c). Pinos
+ * do TIM1 sem remapeamento: CH1..3 em PA8..PA10, CH1N..3N em PB13..PB15, BKIN em PB12.
+ *
  * Telemetria e osciloscopio: USART da placa (na Blue Pill, USART1 em PA9/PA10,
- * ligada a um adaptador USB-serial), 115200 8N1.
+ * ligada a um adaptador USB-serial), 115200 8N1. Se o projeto usar PA9/PA10
+ * (P2M_UART_ENABLED = 0), a USART fica desligada e o painel vai so pelo ST-LINK.
  */
 #include <stdint.h>
 #include <stdlib.h>
@@ -55,6 +59,15 @@ extern const char * const p2m_param_names[];
 #ifndef P2M_WDG_PR
 #define P2M_WDG_PR 2u           /* LSI / 16 */
 #define P2M_WDG_RLR 500u
+#endif
+#ifndef P2M_NUM_PWMN
+#define P2M_NUM_PWMN 0          /* saidas complementares (CHxN) do TIM1 */
+#endif
+#ifndef P2M_BRK
+#define P2M_BRK 0               /* 1 = entrada de break do TIM1 (desliga por hardware) */
+#endif
+#ifndef P2M_UART_ENABLED
+#define P2M_UART_ENABLED 1      /* 0 = pinos da serial usados no projeto: painel so pelo ST-LINK */
 #endif
 #define WDG_KICK() (IWDG->KR = 0xAAAAu)          /* alimenta o watchdog */
 
@@ -122,6 +135,13 @@ static void pin_pwm(const p2m_pwm_t *o)
     gpio_cfg(o->port, o->pin, GPIO_AF_PP);
 }
 
+#if P2M_NUM_PWMN > 0
+static void pin_pwmn(const p2m_pwmn_t *n)
+{
+    gpio_cfg(n->port, n->pin, GPIO_AF_PP);
+}
+#endif
+
 #if P2M_HAS_BUTTON
 static void pin_in_pullup(GPIO_TypeDef *p, uint32_t pin)
 {
@@ -187,8 +207,12 @@ static void clock_init(void)
 }
 
 /* ------------------------------------------------------------------- UART */
+/* Com P2M_UART_ENABLED = 0 os pinos da serial sao usados pelo projeto (ex.: PWM do TIM1
+ * em PA9/PA10): a USART nao e ligada (nem disputa o pino, nem le o PWM como comando) e
+ * o painel vai so pelo RTT. */
 static void uart_init(void)
 {
+#if P2M_UART_ENABLED
     P2M_UART_RCC_ENABLE();
     gpio_cfg(P2M_UART_TX_PORT, P2M_UART_TX_PIN, GPIO_AF_PP);
     gpio_pull(P2M_UART_RX_PORT, P2M_UART_RX_PIN, 1u);   /* pull-up: sem adaptador, fica quieto */
@@ -196,6 +220,7 @@ static void uart_init(void)
     P2M_UART->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE | USART_CR1_UE;
     NVIC_SetPriority(P2M_UART_IRQn, 3);          /* abaixo da tarefa de tempo real */
     NVIC_EnableIRQ(P2M_UART_IRQn);
+#endif
 }
 
 /* bytes recebidos ficam aqui ate o laco principal ler (nada se perde enquanto
@@ -204,6 +229,7 @@ static void uart_init(void)
 static volatile uint8_t rx_buf[RX_SIZE];
 static volatile uint32_t rx_head, rx_tail;
 
+#if P2M_UART_ENABLED
 void P2M_UART_IRQHandler(void)
 {
     uint32_t sr = P2M_UART->SR;
@@ -215,6 +241,7 @@ void P2M_UART_IRQHandler(void)
         }
     }
 }
+#endif
 
 /* ------------------------------------------- canal pelo ST-LINK (RTT)
  * O mesmo protocolo da serial, mas por memoria: o PC le e escreve estes buffers
@@ -293,9 +320,11 @@ static int rtt_getc(void)
 static void uart_putc(char c)
 {
     rtt_putc(c);                         /* painel pelo ST-LINK */
+#if P2M_UART_ENABLED
     while (!(P2M_UART->SR & USART_SR_TXE))
         if (stopped) WDG_KICK();         /* parada, a tarefa nao alimenta mais o watchdog */
     P2M_UART->DR = (uint8_t)c;
+#endif
 }
 
 static void uart_puts(const char *s)
@@ -370,20 +399,40 @@ static void outputs_write(void)
  * do driver), duties zerados e saidas digitais em 0. Os timers continuam contando. */
 static void outputs_off(void)
 {
+#ifdef P2M_TIM1_BDTR
+    TIM1->BDTR &= ~TIM_BDTR_MOE;     /* TIM1: CHx e CHxN no nivel de repouso (0) na hora */
+#endif
     for (int k = 0; k < P2M_NUM_PWM; k++) {
         const p2m_pwm_t *o = &p2m_pwm[k];
         pin_low(o->port, o->pin);
         *tim_ccr(o->tim, o->ch) = 0;
     }
+#if P2M_NUM_PWMN > 0
+    for (int k = 0; k < P2M_NUM_PWMN; k++)
+        pin_low(p2m_pwmn[k].port, p2m_pwmn[k].pin);
+#endif
     for (int k = 0; k < P2M_NUM_DOUT; k++)
         p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
 }
 
-static void outputs_on(void)         /* devolve os pinos aos timers (duty 0 ate a tarefa escrever) */
+/* devolve os pinos aos timers (duty 0 ate a tarefa escrever). Num par complementar,
+ * duty 0 = chave de cima desligada e a de baixo ligada o periodo todo. */
+static void outputs_on(void)
 {
     for (int k = 0; k < P2M_NUM_PWM; k++)
         pin_pwm(&p2m_pwm[k]);
+#if P2M_NUM_PWMN > 0
+    for (int k = 0; k < P2M_NUM_PWMN; k++)
+        pin_pwmn(&p2m_pwmn[k]);
+#endif
 }
+
+#if P2M_BRK
+static int brk_active(void)          /* nivel do pino de break agora */
+{
+    return (int)((P2M_BRK_PORT->IDR >> P2M_BRK_PIN) & 1u) == P2M_BRK_HIGH;
+}
+#endif
 
 static void disarm(const char *why)  /* desliga as saidas; pode armar de novo */
 {
@@ -414,9 +463,27 @@ static void safe_stop(const char *why)   /* falha: saidas desligadas ate reinici
 static void arm(int by_host)         /* liga as saidas; os blocos recomecam do inicio */
 {
     if (stopped || armed) return;
+#if P2M_BRK
+    if (brk_active()) {              /* falha externa presente: nao liga nada */
+        disarm_reason = "nao armou: a entrada de break (" P2M_BRK_NAME ") esta ativa";
+        return;
+    }
+#endif
     p2m_model_start();               /* a tarefa nao roda os blocos enquanto desarmada */
     __disable_irq();
     if (stopped) { __enable_irq(); return; }   /* erro no inicio de um bloco ou falha agora */
+#ifdef P2M_TIM1_BDTR
+    TIM1->SR = ~TIM_SR_BIF;          /* break de quando estava desarmada nao conta */
+    TIM1->BDTR |= TIM_BDTR_MOE;      /* libera as saidas do TIM1 (os pinos ainda estao em 0) */
+    if (!(TIM1->BDTR & TIM_BDTR_MOE)) {        /* o break ficou ativo agora: o hardware segura */
+        __enable_irq();
+        disarm_reason = "nao armou: a entrada de break esta ativa";
+        return;
+    }
+#if P2M_BRK
+    TIM1->DIER |= TIM_DIER_BIE;      /* break com a placa armada: para tudo (TIM1_BRK) */
+#endif
+#endif
     steps = 0;
     p2m_time = 0.0f;
     armed_by_host = by_host;
@@ -431,6 +498,20 @@ void p2m_fault(const char *msg)        /* SetErrorMessage() / erro do Coder */
 {
     safe_stop(msg);
 }
+
+#if P2M_BRK
+/* Break com a placa armada: o hardware ja desligou CHx e CHxN do TIM1 (MOE = 0) no instante
+ * em que a entrada ficou ativa, mesmo com o programa ocupado ou travado. Aqui o resto
+ * (outros timers, saidas digitais) para junto e o painel fica sabendo. Mesma prioridade da
+ * tarefa: espera o passo em andamento terminar (nao a interrompe no meio). */
+void TIM1_BRK_IRQHandler(void)
+{
+    TIM1->DIER &= ~TIM_DIER_BIE;     /* o BIF so apaga com a entrada inativa: nao repete */
+    if (armed)
+        safe_stop("break por hardware: a entrada " P2M_BRK_NAME " ficou ativa (falha do driver "
+                  "ou sobrecorrente); saidas do TIM1 desligadas na hora");
+}
+#endif
 
 /* -------------------------------------------------------- osciloscopio
  * Grava os sinais dos blocos (u... depois y...) num buffer circular a cada
@@ -621,11 +702,34 @@ static void outputs_init(void)
         t->CCER |= 1u << (4u * (o->ch - 1u));
         pin_low(o->port, o->pin);                     /* desarmada: 0 ate armar */
     }
+#if P2M_NUM_PWMN > 0
+    for (int k = 0; k < P2M_NUM_PWMN; k++) {          /* CHxN: mesmo canal, saida invertida */
+        const p2m_pwmn_t *n = &p2m_pwmn[k];
+        n->tim->CCER |= 1u << (4u * (n->ch - 1u) + 2u);   /* CCxNE (polaridade normal) */
+        pin_low(n->port, n->pin);
+    }
+#endif
+#if P2M_BRK
+    gpio_pull(P2M_BRK_PORT, P2M_BRK_PIN, P2M_BRK_PULL);   /* TIM1_BKIN: entrada (F1 sem AF) */
+#endif
+#ifdef P2M_TIM1_BDTR
+    /* tempo morto, break, repouso em 0 (OSSI) e trava LOCK 2, numa escrita so: depois da
+     * primeira escrita o LOCK nao muda mais ate reiniciar. MOE fica 0 ate armar. */
+    TIM1->BDTR = P2M_TIM1_BDTR;
+#endif
     for (int k = 0; k < P2M_NUM_PWMTIM; k++) {
         TIM_TypeDef *t = p2m_pwmtim[k].tim;
         if (t == TIM1) t->BDTR |= TIM_BDTR_MOE;
         t->EGR = TIM_EGR_UG;
     }
+#ifdef P2M_TIM1_BDTR
+    TIM1->BDTR &= ~TIM_BDTR_MOE;                      /* so o arm() liga */
+    TIM1->SR = ~TIM_SR_BIF;
+#endif
+#if P2M_BRK
+    NVIC_SetPriority(TIM1_BRK_IRQn, 0);
+    NVIC_EnableIRQ(TIM1_BRK_IRQn);
+#endif
     for (int k = 0; k < P2M_NUM_DOUT; k++) {
         p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
         gpio_cfg(p2m_dout[k].port, p2m_dout[k].pin, GPIO_OUT_PP);
@@ -860,12 +964,14 @@ void HardFault_Handler(void)
     int led = 0;
     for (;;) {
         WDG_KICK();
+#if P2M_UART_ENABLED
         uint32_t sr = P2M_UART->SR;
         if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
             char c = (char)P2M_UART->DR;
             if ((sr & USART_SR_RXNE) && c == 'Z') NVIC_SystemReset();
             if ((sr & USART_SR_RXNE) && c == 'I') send_info();
         }
+#endif
         int r = rtt_getc();
         if (r >= 0) { rtt_host = 1; t_rtt = DWT->CYCCNT; }
         if (r == 'Z') NVIC_SystemReset();

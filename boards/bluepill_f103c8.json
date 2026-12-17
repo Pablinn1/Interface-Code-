@@ -14,7 +14,8 @@
   "clock": {"source": "HSE", "hse_mhz": 8, "pll_mul": 9,
             "apb1_div": 2, "apb2_div": 1, "adc_div": 6, "flash_ws": 2,
             "apb1_mhz": 36, "apb2_mhz": 72},
-  "uart": {"usart": "USART1", "tx": "PA9", "rx": "PA10", "bus": "apb2", "baud": 115200},
+  "uart": {"usart": "USART1", "tx": "PA9", "rx": "PA10", "bus": "apb2", "baud": 115200,
+           "optional": true},
   "adc_vref": 3.3,
   "adc_bits": 12,
   "has_dac": false,
@@ -57,6 +58,8 @@
   },
   "pwm_out": {
     "PA8":  {"timer": "TIM1", "ch": 1, "af": 0},
+    "PA9":  {"timer": "TIM1", "ch": 2, "af": 0},
+    "PA10": {"timer": "TIM1", "ch": 3, "af": 0},
     "PA6":  {"timer": "TIM3", "ch": 1, "af": 0},
     "PA7":  {"timer": "TIM3", "ch": 2, "af": 0},
     "PB0":  {"timer": "TIM3", "ch": 3, "af": 0},
@@ -65,5 +68,13 @@
     "PB7":  {"timer": "TIM4", "ch": 2, "af": 0},
     "PB8":  {"timer": "TIM4", "ch": 3, "af": 0},
     "PB9":  {"timer": "TIM4", "ch": 4, "af": 0}
+  },
+  "pwm_out_n": {
+    "PB13": {"timer": "TIM1", "ch": 1, "af": 0},
+    "PB14": {"timer": "TIM1", "ch": 2, "af": 0},
+    "PB15": {"timer": "TIM1", "ch": 3, "af": 0}
+  },
+  "break_in": {
+    "PB12": {"timer": "TIM1", "af": 0}
   }
 }

@@ -42,6 +42,14 @@ typedef struct {            /* saida PWM (duty ou tensao media via filtro RC) */
     float vmax;             /* valor que vira duty 1 */
 } p2m_pwm_t;
 
+typedef struct {            /* saida complementar (CHxN) de um PWM do TIM1, com tempo morto */
+    TIM_TypeDef *tim;
+    uint8_t ch;             /* 1..3: o mesmo canal (e o mesmo duty) da saida principal */
+    GPIO_TypeDef *port;
+    uint8_t pin;
+    uint8_t af;
+} p2m_pwmn_t;
+
 typedef struct {            /* saida digital */
     GPIO_TypeDef *port;
     uint8_t pin;
@@ -53,6 +61,7 @@ extern const p2m_ain_t    p2m_ain[];
 extern const p2m_din_t    p2m_din[];
 extern const p2m_pwmtim_t p2m_pwmtim[];
 extern const p2m_pwm_t    p2m_pwm[];
+extern const p2m_pwmn_t   p2m_pwmn[];
 extern const p2m_dout_t   p2m_dout[];
 extern const char * const p2m_u_names[];
 extern const char * const p2m_y_names[];

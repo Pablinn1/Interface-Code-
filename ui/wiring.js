@@ -3,10 +3,13 @@
 
 const IN_FUNCS = [["nao", "Não usar (fica em 0)"], ["analogica", "Analógica (ADC)"], ["digital", "Digital (0/1)"],
   ["bloco", "Saída de outro bloco"]];
-const OUT_FUNCS = [["nao", "Não usar"], ["pwm", "PWM (duty)"], ["analogica", "Tensão média (PWM + RC)"], ["digital", "Digital (liga/desliga)"]];
+const OUT_FUNCS = [["nao", "Não usar"], ["pwm", "PWM (duty)"], ["pwm_complementar", "PWM complementar (braço, com tempo morto)"],
+  ["analogica", "Tensão média (PWM + RC)"], ["digital", "Digital (liga/desliga)"]];
+const PWM_FNS = ["pwm", "pwm_complementar", "analogica"];
 
 function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "", lim_lo: "", lim_hi: "" }; }
-function defOut() { return { funcao: "nao", pino: "", lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5, sincronizar: "" }; }
+function defOut() { return { funcao: "nao", pino: "", pino_n: "", dead: 1, lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5, sincronizar: "" }; }
+function defBrk() { return { pino: "", ativo: "baixo", resistor: "" }; }
 
 /* ---- sinais de todos os blocos: chave unica "bloco.sinal" */
 function sigKey(b, local) { return `${b.name}.${local}`; }
@@ -48,6 +51,7 @@ function pinsFor(dir, fn) {
   return S.board.pins.filter(p => {
     if (p.reserved) return false;
     if (dir === "in" && fn === "analogica") return p.adc !== null && p.adc !== undefined;
+    if (dir === "out" && fn === "pwm_complementar") return p.pwm && (p.pwm_n || []).length && p.pwm_timer !== S.board.task_timer;
     if (dir === "out" && (fn === "pwm" || fn === "analogica")) return p.pwm && p.pwm_timer !== S.board.task_timer;
     return true;
   });
@@ -56,14 +60,41 @@ function pinsFor(dir, fn) {
 function usedPins() {
   const m = {};
   for (const [k, c] of Object.entries(S.inCfg)) if (c.funcao !== "nao" && c.funcao !== "bloco" && c.pino) m[c.pino] = { who: dispOfKey(k), key: k, dir: "in" };
-  for (const [k, c] of Object.entries(S.outCfg)) if (c.funcao !== "nao" && c.pino) m[c.pino] = { who: dispOfKey(k), key: k, dir: "out" };
+  for (const [k, c] of Object.entries(S.outCfg)) {
+    if (c.funcao === "nao") continue;
+    if (c.pino) m[c.pino] = { who: dispOfKey(k), key: k, dir: "out" };
+    if (c.funcao === "pwm_complementar" && c.pino_n) m[c.pino_n] = { who: dispOfKey(k) + " (N)", key: k, dir: "out", n: true };
+  }
+  if (S.brk && S.brk.pino) m[S.brk.pino] = { who: "break", key: "#brk", dir: "in" };
   return m;
 }
 
 function pinExtra(p, dir, fn) {
-  if (dir === "in" && fn === "analogica") return ` — ADC canal ${p.adc}`;
-  if (dir === "out" && (fn === "pwm" || fn === "analogica")) return ` — ${p.pwm}`;
-  return p.led ? " — LED da placa" : "";
+  const uart = p.uart ? ` — ${p.uart}: usar desliga a serial (painel só pelo ST-LINK)` : "";
+  if (dir === "in" && fn === "analogica") return ` — ADC canal ${p.adc}` + uart;
+  if (dir === "out" && fn === "pwm_complementar") return ` — ${p.pwm} (N em ${p.pwm_n.join(" ou ")})` + uart;
+  if (dir === "out" && (fn === "pwm" || fn === "analogica")) return ` — ${p.pwm}` + uart;
+  return (p.led ? " — LED da placa" : "") + uart;
+}
+
+/* pinos que podem ser a saida complementar (CHxN) do pino escolhido */
+function nPinsOf(pin) {
+  const p = S.board && S.board.pins.find(x => x.pin === pin);
+  return p ? p.pwm_n || [] : [];
+}
+
+function nPinSelect(key, c, used) {
+  const opts = nPinsOf(c.pino);
+  if (!c.pino) return `<span class="note">Escolha primeiro o pino principal (CHx).</span>`;
+  let h = `<label class="field"><span>Pino complementar (N)</span><select class="pin${c.pino_n && opts.includes(c.pino_n) ? "" : " bad"}" ` +
+    `data-dir="out" data-sig="${esc(key)}" data-k="pino_n"><option value="">— escolha —</option>`;
+  for (const n of opts) {
+    const u = used[n], busy = u && u.key !== key;
+    const p = S.board.pins.find(x => x.pin === n) || { pin: n };
+    h += `<option value="${n}"${c.pino_n === n ? " selected" : ""}${busy ? " disabled" : ""}>` +
+      esc(pinLabel(p) + (p.n_of ? ` — ${p.n_of}` : "") + (busy ? ` — em uso por ${u.who}` : "")) + "</option>";
+  }
+  return h + "</select></label>";
 }
 
 function fnSelect(dir, key, cfg) {
@@ -122,11 +153,16 @@ function inOpts(key, c) {
   return "";
 }
 
-function outOpts(key, c) {
-  if (c.funcao === "pwm" || c.funcao === "analogica") {
-    const an = c.funcao === "analogica";
+function outOpts(key, c, used) {
+  if (PWM_FNS.includes(c.funcao)) {
+    const an = c.funcao === "analogica", comp = c.funcao === "pwm_complementar";
     const dhi = an ? S.board.vref : 1, dport = an ? "dente" : "triangular";
-    return numField("out", key, "lo", "Valor p/ 0 %", c.lo, 0) + numField("out", key, "hi", "Valor p/ 100 %", c.hi, dhi) +
+    const compHtml = comp ? nPinSelect(key, c, used) +
+      numField("out", key, "dead", "Tempo morto (µs)", c.dead, "obrigatório") +
+      `<span class="note">Pino principal = chave de cima (duty pedido); pino N = chave de baixo, com o tempo morto ` +
+      `entre as duas. MOSFET: em geral 0,2–1 µs; IGBT: 1–3 µs (máx. ${fmt(S.board.dead_max_us)} µs). ` +
+      `Armada com duty 0, a de baixo fica ligada; desarmada, as duas desligadas.</span>` : "";
+    return compHtml + numField("out", key, "lo", "Valor p/ 0 %", c.lo, 0) + numField("out", key, "hi", "Valor p/ 100 %", c.hi, dhi) +
       numField("out", key, "freq", "Frequência (Hz)", c.freq, 20000, "1") +
       `<label class="field"><span>Portadora</span><select data-dir="out" data-sig="${esc(key)}" data-k="portadora">` +
       [["", `Padrão (${dport})`], ["triangular", "Triangular"], ["dente", "Dente de serra"]].map(([v, l]) =>
@@ -163,7 +199,7 @@ function renderIoTable(dir) {
         continue;
       }
       const where = dir === "in" && c.funcao === "bloco" ? srcSelect(key, c) : pinSelect(dir, key, c, used);
-      h += `<td>${where}</td><td><div class="opts">${dir === "in" ? inOpts(key, c) : outOpts(key, c)}</div></td></tr>`;
+      h += `<td>${where}</td><td><div class="opts">${dir === "in" ? inOpts(key, c) : outOpts(key, c, used)}</div></td></tr>`;
     }
   }
   if (!rows && !multi) h = `<tr><td class="unused">Este bloco não tem ${dir === "in" ? "entradas" : "saídas"}.</td></tr>`;
@@ -177,9 +213,49 @@ function renderPinMap() {
     const u = used[p.pin];
     const cls = u ? u.dir : (p.reserved ? "res" : "");
     const tag = u ? `<span class="who">${esc(u.dir === "in" ? "→ " + u.who : u.who + " →")}</span>`
-      : `<span class="mcu st">${p.reserved ? "reservado" : (p.led ? "LED" : "livre")}</span>`;
-    return `<div class="pinbox ${cls}" title="${esc(p.reserved || (u ? u.who : ""))}"><b>${p.conn}</b> <span class="mcu">${p.pin}</span>${tag}</div>`;
+      : `<span class="mcu st">${p.reserved ? "reservado" : p.uart ? "serial" : (p.led ? "LED" : "livre")}</span>`;
+    return `<div class="pinbox ${cls}" title="${esc(p.reserved || (u ? u.who : p.uart || ""))}"><b>${p.conn}</b> <span class="mcu">${p.pin}</span>${tag}</div>`;
   }).join("");
+}
+
+/* ---- protecao por hardware: entrada de break do TIM1 */
+function tim1Pins() { return S.board.pins.filter(p => p.pwm_timer === "TIM1").map(p => p.conn || p.pin); }
+function usesTim1() {
+  return Object.values(S.outCfg).some(c => PWM_FNS.includes(c.funcao) && c.pino &&
+    (S.board.pins.find(p => p.pin === c.pino) || {}).pwm_timer === "TIM1");
+}
+
+function renderBreak() {
+  const pins = S.board.pins.filter(p => p.brk && !p.reserved);
+  $("#brkSec").style.display = pins.length ? "" : "none";
+  if (!pins.length) return;
+  const b = S.brk, used = usedPins();
+  const sel = (k, list, val) => `<select data-dir="brk" data-k="${k}">` +
+    list.map(([v, l]) => `<option value="${v}"${val === v ? " selected" : ""}>${esc(l)}</option>`).join("") + "</select>";
+  let h = `<div class="opts"><label class="field"><span>Pino de break</span>` +
+    sel("pino", [["", "Não usar"], ...pins.map(p => {
+      const u = used[p.pin], busy = u && u.key !== "#brk";
+      return [p.pin, pinLabel(p) + ` — ${p.brk}` + (busy ? ` — em uso por ${u.who}` : "")];
+    })], b.pino) + "</label>";
+  if (b.pino) {
+    h += `<label class="field"><span>Falha quando o pino está em</span>` +
+      sel("ativo", [["baixo", "Nível baixo (0 V = falha)"], ["alto", "Nível alto (3,3 V = falha)"]], b.ativo) + "</label>" +
+      `<label class="field"><span>Resistor interno</span>` +
+      sel("resistor", [["", `Padrão (${b.ativo === "alto" ? "pull-down" : "pull-up"})`], ["pull-up", "Pull-up"],
+        ["pull-down", "Pull-down"], ["nenhum", "Nenhum"]], b.resistor) + "</label>";
+  }
+  h += "</div>";
+  let note = "Ligue aqui a saída de falha do driver (FAULT) ou um comparador de sobrecorrente. Quando a entrada fica " +
+    "ativa, o próprio timer desliga as saídas do TIM1 na hora, sem depender do programa, e a placa para até reiniciar. " +
+    "Com a entrada ativa a placa não arma. Não há filtro interno: se o sinal for ruidoso, ponha um RC.";
+  if (b.pino) {
+    const res = b.resistor || (b.ativo === "alto" ? "pull-down" : "pull-up");
+    const failsafe = (b.ativo === "baixo" && res === "pull-down") || (b.ativo === "alto" && res === "pull-up");
+    note += failsafe ? " Com este resistor, um fio solto conta como falha (a placa não arma)."
+      : " Com este resistor, um fio solto <b>não</b> dispara o break: confira a ligação.";
+    if (!usesTim1()) note += ` <b>Precisa de uma saída PWM no TIM1</b> (pinos ${tim1Pins().join(", ")}).`;
+  }
+  $("#brkBox").innerHTML = h + `<span class="note">${note}</span>`;
 }
 
 function defaultTs() {
@@ -200,6 +276,7 @@ function renderWiring() {
   $("#tsInfo").innerHTML = ts ? `= ${fmt(1 / ts / 1e3)} kHz${S.ts ? "" : " (do bloco)"}` : "";
   renderIoTable("in");
   renderIoTable("out");
+  renderBreak();
   renderPinMap();
   $("#optFloat").checked = S.opts.float;
   $("#optStop").checked = S.opts.stop;
@@ -210,12 +287,26 @@ function renderWiring() {
 function onWiringChange(e) {
   const el = e.target;
   const dir = el.dataset.dir, key = el.dataset.sig, k = el.dataset.k;
+  if (dir === "brk" && k) {
+    S.brk[k] = el.value;
+    markDirty(); renderWiring(); scheduleValidate();
+    return;
+  }
   if (!dir || !key) return;
   const cfg = (dir === "in" ? S.inCfg : S.outCfg)[key];
   let v = el.type === "checkbox" ? el.checked : el.value;
   if (el.type === "number") v = el.value === "" ? "" : Number(el.value);
   cfg[k] = v;
   if (k === "funcao" && v !== "nao" && v !== "bloco" && cfg.pino && !pinsFor(dir, v).some(p => p.pin === cfg.pino)) cfg.pino = "";
+  if (dir === "out" && cfg.funcao === "pwm_complementar") {
+    /* pino N: o primeiro livre que serve para o pino principal escolhido */
+    const opts = nPinsOf(cfg.pino);
+    if (!opts.includes(cfg.pino_n)) {
+      const used = usedPins();
+      cfg.pino_n = opts.find(n => !used[n] || used[n].key === key) || "";
+    }
+    if (k === "funcao" && cfg.dead === "") cfg.dead = 1;
+  }
   markDirty();
   renderWiring();
   scheduleValidate();
@@ -266,6 +357,10 @@ function buildProject() {
     const o = { sinal: s.key, funcao: c.funcao, pino: c.pino ? pinOut(c.pino) : "" };
     if (c.funcao === "digital") o.limiar = c.limiar === "" ? 0.5 : c.limiar;
     else {
+      if (c.funcao === "pwm_complementar") {
+        o.pino_n = c.pino_n ? pinOut(c.pino_n) : "";
+        o.tempo_morto = c.dead === "" ? "" : +(c.dead * 1e-6).toPrecision(12);   /* tela em µs, arquivo em s */
+      }
       if (c.lo !== "" || c.hi !== "") {
         const an = c.funcao === "analogica";
         o.faixa = [c.lo === "" ? 0 : c.lo, c.hi === "" ? (an ? S.board.vref : 1) : c.hi];
@@ -275,6 +370,10 @@ function buildProject() {
       if (c.sincronizar) o.sincronizar = c.sincronizar;
     }
     proj.saidas.push(o);
+  }
+  if (S.brk && S.brk.pino) {
+    proj.break = { pino: pinOut(S.brk.pino), ativo: S.brk.ativo || "baixo" };
+    if (S.brk.resistor) proj.break.resistor = S.brk.resistor;
   }
   if (S.ts) proj.periodo = S.ts;
   proj.forcar_float = S.opts.float;
@@ -300,10 +399,15 @@ function applyIo(proj) {
     if (seen[o.sinal]) { dropped.push(`${o.sinal} → ${o.pino}`); continue; }
     seen[o.sinal] = true;
     const f = o.faixa || ["", ""];
+    const dt = o.tempo_morto;
     Object.assign(c, { funcao: o.funcao || "pwm", pino: pinIn(o.pino), lo: f[0], hi: f[1],
       freq: o.freq_pwm ?? 20000, portadora: o.portadora || "", limiar: o.limiar ?? 0.5,
-      sincronizar: o.sincronizar || "" });
+      sincronizar: o.sincronizar || "", pino_n: pinIn(o.pino_n),
+      dead: dt !== undefined && dt !== null && dt !== "" ? +(dt * 1e6).toPrecision(6)
+        : (o.funcao === "pwm_complementar" ? "" : 1) });
   }
+  const br = proj.break;
+  S.brk = br && br.pino ? { pino: pinIn(br.pino), ativo: br.ativo || "baixo", resistor: br.resistor || "" } : defBrk();
   S.ioDropped = dropped;
   S.ts = proj.periodo || null;
   S.opts = { float: proj.forcar_float !== false, stop: proj.parar_se_estourar !== false, out: proj.saida || "",
@@ -331,7 +435,11 @@ async function validate() {
     const c = S.inCfg[s.key];
     if (c.funcao === "bloco" ? !c.origem : (c.funcao !== "nao" && !c.pino)) missing.push(s.disp);
   }
-  for (const s of allSigs("out")) { const c = S.outCfg[s.key]; if (c.funcao !== "nao" && !c.pino) missing.push(s.disp); }
+  for (const s of allSigs("out")) {
+    const c = S.outCfg[s.key];
+    if (c.funcao !== "nao" && !c.pino) missing.push(s.disp);
+    else if (c.funcao === "pwm_complementar" && !c.pino_n) missing.push(`${s.disp} (pino N)`);
+  }
   if (missing.length) {
     S.valid = null; S.validErr = { message: `Escolha o pino ou a origem de: ${missing.join(", ")}.`, details: "" };
     renderValidation(); return;

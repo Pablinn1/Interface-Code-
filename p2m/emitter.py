@@ -115,6 +115,9 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
             f"#define P2M_SYNC_ITR {sy['itr']}u",
             f"#define P2M_SYNC_CNT0 {sy['cnt0']}u",
         ]
+    lines += _tim1_lines(plan)
+    if plan.uart_off:
+        lines.append("#define P2M_UART_ENABLED 0   /* pinos da serial usados no projeto: painel so pelo ST-LINK */")
     pr, rlr = plan.wdg
     lines.append(f"#define P2M_WDG_PR {pr}u   /* watchdog: LSI / {4 << pr} */")
     lines.append(f"#define P2M_WDG_RLR {rlr}u")
@@ -132,6 +135,49 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         lines += ["#define P2M_HAS_LED 0"]
     lines += ["#endif", ""]
     (out / "p2m_config.h").write_text("\n".join(lines), encoding="utf-8")
+
+
+def tim1_bdtr(plan: Plan) -> tuple[int, list[str]] | None:
+    """Valor do TIM1_BDTR (tempo morto, break, repouso, trava) ou None se o projeto nao usa.
+
+    Retorna (DTG, nomes dos bits CMSIS). OSSI: desarmada/break, CHx e CHxN vao ao nivel de
+    repouso (OISx = 0, chaves desligadas) em vez de ficarem soltos. LOCK 2: tempo morto,
+    break e polaridades ficam travados ate reiniciar (codigo errado nao os muda).
+    """
+    dead = plan.pwmtim.get("TIM1", {}).get("dead")
+    if not dead and not plan.brk:
+        return None
+    bits = ["TIM_BDTR_OSSI", "TIM_BDTR_LOCK_1"]
+    if plan.brk:
+        bits.append("TIM_BDTR_BKE")
+        if plan.brk["high"]:
+            bits.append("TIM_BDTR_BKP")
+    return (dead["dtg"] if dead else 0), bits
+
+
+def _tim1_lines(plan: Plan) -> list[str]:
+    out = []
+    npwm = [p for p in plan.pwm if p.get("npin")]
+    if npwm:
+        out.append(f"#define P2M_NUM_PWMN {len(npwm)}   /* saidas complementares (CHxN) */")
+    bd = tim1_bdtr(plan)
+    if bd:
+        dtg, bits = bd
+        dead = plan.pwmtim.get("TIM1", {}).get("dead")
+        what = [f"tempo morto {dead['s'] * 1e6:.4g} us ({dead['ticks']} contagens)" if dead
+                else "sem tempo morto"]
+        if plan.brk:
+            what.append(f"break em {plan.brk['pin']} ativo em nivel {plan.brk['level']}")
+        out.append(f"/* TIM1: {', '.join(what)}; repouso em 0; trava LOCK 2 */")
+        out.append(f"#define P2M_TIM1_BDTR (0x{dtg:02X}u | {' | '.join(bits)})")
+    if plan.brk:
+        br = plan.brk
+        bp, bn = _port_pin(br["pin"])
+        out += ["#define P2M_BRK 1", f"#define P2M_BRK_PORT {bp}", f"#define P2M_BRK_PIN {bn}u",
+                f"#define P2M_BRK_AF {br['af']}u", f"#define P2M_BRK_HIGH {int(br['high'])}",
+                f"#define P2M_BRK_PULL {br['pull']}u   /* {br['res']} */",
+                f"#define P2M_BRK_NAME {_cstr(br['pin'])}"]
+    return out
 
 
 def _clock_lines(fam: str, b: dict, c: dict, sysclk: int) -> list[str]:
@@ -181,15 +227,20 @@ def _emit_io(plan: Plan, out: Path):
            for p in plan.pwm]
     dout = [f"{{{pp(d['pin'])[0]}, {pp(d['pin'])[1]}, {d['sig'].flat}, {_cfloat(d['thr'])}}}"
             f"  /* {d['sig'].name} -> {d['pin']} */" for d in plan.dout]
+    pwmn = [f"{{{p['timer']}, {p['ch']}, {pp(p['npin'])[0]}, {pp(p['npin'])[1]}, {p['naf']}}}"
+            f"  /* {p['sig'].name} -> {p['npin']} (complementar de {p['pin']}) */"
+            for p in plan.pwm if p.get("npin")]
     clean = lambda s: _cstr(s.replace("|", "/").replace(",", ";"))
     io = ["/* gerado por plecs2mcu - nao edite */", '#include "p2m_hw.h"', "#include <stddef.h>", "",
           arr("p2m_ain_t", "p2m_ain", ain, "{0}"),
           arr("p2m_din_t", "p2m_din", din, "{0}"),
           arr("p2m_pwmtim_t", "p2m_pwmtim", tim, "{0}"),
-          arr("p2m_pwm_t", "p2m_pwm", pwm, "{0}"),
-          arr("p2m_dout_t", "p2m_dout", dout, "{0}"),
-          arr("char * const", "p2m_u_names", [clean(s.name) for s in plan.u], '""'),
-          arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""')]
+          arr("p2m_pwm_t", "p2m_pwm", pwm, "{0}")]
+    if pwmn:     # so existe com PWM complementar (projetos sem ele ficam iguais a antes)
+        io.append(arr("p2m_pwmn_t", "p2m_pwmn", pwmn, "{0}"))
+    io += [arr("p2m_dout_t", "p2m_dout", dout, "{0}"),
+           arr("char * const", "p2m_u_names", [clean(s.name) for s in plan.u], '""'),
+           arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""')]
     (out / "p2m_io.c").write_text("\n".join(io), encoding="utf-8")
 
 

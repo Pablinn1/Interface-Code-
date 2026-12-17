@@ -65,11 +65,20 @@ def cmd_projeto(path: Path, action: str):
     for d in plan.din:
         print(f"  {d['pin']:5s} -> {d['sig'].name}   digital")
     for p in plan.pwm:
+        if p.get("npin"):
+            print(f"  {p['sig'].name} -> {p['pin']:5s}   PWM complementar, {p['timer']} canal {p['ch']} "
+                  f"(+ {p['npin']}), {p['freq']/1e3:g} kHz, tempo morto {p['dead']['s'] * 1e6:.3g} us, "
+                  f"faixa {p['lo']:g}..{p['hi']:g}")
+            continue
         kind = "tensao media (PWM + filtro RC)" if p["fn"] == "analogica" else "PWM"
         print(f"  {p['sig'].name} -> {p['pin']:5s}   {kind}, {p['timer']} canal {p['ch']}, "
               f"{p['freq']/1e3:g} kHz, faixa {p['lo']:g}..{p['hi']:g}")
     for d in plan.dout:
         print(f"  {d['sig'].name} -> {d['pin']:5s}   digital")
+    if plan.brk:
+        br = plan.brk
+        print(f"  break   <- {br['pin']:5s}   ativo em nivel {br['level']} ({br['res']}): desliga o "
+              f"{br['timer']} na hora")
     print("Saidas   : " + ("armam sozinhas ao ligar" if plan.auto_arm
                            else "partem desarmadas (arme pelo painel ao vivo)")
           + (f"; o botao {plan.button} desarma" if plan.button else ""))

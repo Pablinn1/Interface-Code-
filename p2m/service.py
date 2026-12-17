@@ -6,8 +6,8 @@ from pathlib import Path
 
 from .coder_reader import find_codegen_folder, read_coder_folder
 from .emitter import emit
-from .generator import (ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, block_specs, load_board,
-                        make_plan,
+from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names,
+                        block_specs, complementary_pairs, load_board, make_plan,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
 
@@ -27,8 +27,16 @@ def describe_board(board_id: str) -> dict:
     """Pinos da placa ja classificados para a interface."""
     b = load_board(board_id)
     conn_of = {mcu: c for c, mcu in b.get("connectors", {}).items()}
-    reserved = b.get("reserved", {})
-    pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"])
+    reserved = dict(b.get("reserved", {}))
+    uart = b["uart"]
+    soft = {}                       # serial opcional: o pino pode ser usado (a serial desliga)
+    if uart.get("optional"):
+        for p in (uart["tx"], uart["rx"]):
+            if p in reserved:
+                soft[p] = reserved.pop(p)
+    pwm_n, brk = b.get("pwm_out_n", {}), b.get("break_in", {})
+    pairs = complementary_pairs(b)
+    pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"]) | set(pwm_n) | set(brk)
 
     def sort_key(p):
         c = conn_of.get(p)
@@ -38,18 +46,22 @@ def describe_board(board_id: str) -> dict:
 
     out = []
     for p in sorted(pins, key=sort_key):
-        pw = b["pwm_out"].get(p)
+        pw, n = b["pwm_out"].get(p), pwm_n.get(p)
         out.append(dict(
-            pin=p, conn=conn_of.get(p), reserved=reserved.get(p),
+            pin=p, conn=conn_of.get(p), reserved=reserved.get(p), uart=soft.get(p),
             adc=b["analog_in"].get(p),
             pwm=f"{pw['timer']} CH{pw['ch']}" if pw else None,
             pwm_timer=pw["timer"] if pw else None,
+            pwm_n=pairs.get(p, []),                       # pinos que podem ser o CHxN deste
+            n_of=f"{n['timer']} CH{n['ch']}N" if n else None,
+            brk=f"{brk[p]['timer']} BKIN" if p in brk else None,
             led=p == b.get("led")))
     return dict(id=board_id, name=b["name"], mcu=b["mcu"], mhz=b["sysclk_mhz"],
                 timer_mhz=b["timer_clk_mhz"], vref=b["adc_vref"], has_dac=b.get("has_dac", False),
                 flash_kb=b["flash_kb"], ram_kb=b["ram_kb"], task_timer=b["task_timer"],
                 max_ain=4, pins=out, family=b.get("family", "stm32f4"),
-                fpu=bool(b.get("fpu")), ui=b.get("ui", {}))
+                fpu=bool(b.get("fpu")), ui=b.get("ui", {}),
+                dead_max_us=DEAD_MAX_TICKS / b["timer_clk_mhz"])
 
 
 # ------------------------------------------------------------------ modelo
@@ -149,9 +161,16 @@ def plan_summary(plan: Plan) -> dict:
         rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
                          desc="ligação entre blocos"))
     for p in plan.pwm:
-        kind = "tensão média (PWM + RC)" if p["fn"] == "analogica" else "PWM"
-        desc = (f"{kind}, {p['timer']} CH{p['ch']}, {p['freq']/1e3:g} kHz, "
-                f"faixa {p['lo']:g}..{p['hi']:g}")
+        if p.get("npin"):
+            dead = p["dead"]
+            desc = (f"PWM complementar, {p['timer']} CH{p['ch']} + CH{p['ch']}N em {p['npin']}, "
+                    f"{p['freq']/1e3:g} kHz, tempo morto {dead['s'] * 1e6:.3g} µs "
+                    f"({dead['frac'] * 100:.1f} % do período), faixa {p['lo']:g}..{p['hi']:g} "
+                    f"(duty da chave de cima)")
+        else:
+            kind = "tensão média (PWM + RC)" if p["fn"] == "analogica" else "PWM"
+            desc = (f"{kind}, {p['timer']} CH{p['ch']}, {p['freq']/1e3:g} kHz, "
+                    f"faixa {p['lo']:g}..{p['hi']:g}")
         sy = plan.sync
         if sy and sy["pin"] == p["pin"]:
             desc += (f"; comanda a tarefa e o ADC: amostra {SYNC_DESC[sy['point']]}"
@@ -166,12 +185,19 @@ def plan_summary(plan: Plan) -> dict:
     for d in plan.dout:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="out",
                          desc=f"saída digital (liga acima de {d['thr']:g})"))
+    if plan.brk:
+        br = plan.brk
+        rows.append(dict(sig="break", pin=br["pin"], dir="in",
+                         desc=f"proteção por hardware: ativo em nível {br['level']} ({br['res']}) "
+                              f"desliga as saídas do {br['timer']} na hora e para a placa"))
     blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label) for bl in plan.blocks]
     order = [plan.blocks[k].name for k in plan.order]
     return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,
                 rows=rows, warnings=list(plan.warnings), led=plan.led,
-                auto_arm=plan.auto_arm, button=plan.button)
+                auto_arm=plan.auto_arm, button=plan.button,
+                brk=plan.brk["pin"] if plan.brk else None,
+                complementary=any(p.get("npin") for p in plan.pwm), uart_off=plan.uart_off)
 
 
 # --------------------------------------------------------- blocos (tela)
