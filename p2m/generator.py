@@ -254,6 +254,31 @@ def project_label(blocks: list[Block]) -> str:
     return " + ".join(b.label for b in blocks)
 
 
+_C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+
+
+def _uses_current_time(cs: CScript | None) -> bool:
+    """O codigo do C-Script le CurrentTime (fora de comentarios)?"""
+    if cs is None:
+        return False
+    return any(re.search(r"\bCurrentTime\b", _C_COMMENT.sub(" ", code or ""))
+               for code in cs.code.values())
+
+
+def _time_freeze_after(ts: float) -> float:
+    """Segundos armado ate CurrentTime (float de 32 bits, steps*Ts) ficar parado num passo:
+    e quando o espaco entre dois floats vizinhos (2^(e-23)) passa de Ts."""
+    return 2.0 ** math.ceil(math.log2(ts * 2 ** 23))
+
+
+def _fmt_duration(sec: float) -> str:
+    if sec < 120:
+        return f"{sec:.0f} s"
+    if sec < 2 * 3600:
+        return f"{sec / 60:.1f} min".replace(".", ",")
+    return f"{sec / 3600:.1f} h".replace(".", ",")
+
+
 # ------------------------------------------------------------------ plano
 
 def make_plan(proj: dict, proj_dir: Path) -> Plan:
@@ -288,6 +313,12 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-9 * ts:
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")
+        if b.kind == "cscript" and _uses_current_time(b.cs):
+            warnings.append(
+                f"{b.name}: usa CurrentTime, que na placa e float de 32 bits e perde precisao com o "
+                f"tempo armado. Apos ~{_fmt_duration(_time_freeze_after(ts))} ele fica parado em "
+                f"alguns passos e pula em outros; seno ou intervalo feitos com ele distorcem. "
+                f"Para seno, use um acumulador de fase (README, 'CurrentTime na placa').")
     clk = board["timer_clk_mhz"] * 1e6
     counts = clk * ts
     arr = round(counts) - 1

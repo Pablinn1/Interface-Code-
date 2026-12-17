@@ -257,6 +257,41 @@ Start, Output, Update, Terminate.
 Não suportado (só existe na simulação): estados contínuos, zero-crossings,
 `NextSampleHit`, parâmetros de texto.
 
+### CurrentTime na placa
+
+No PLECS, `CurrentTime` é double. Na placa, é float de 32 bits (passos × Ts,
+contados desde que a placa foi armada), e a precisão cai com o tempo ligado.
+Depois de um tempo, ele fica parado em alguns passos e pula em outros:
+
+| Ts | Começa a parar após |
+|---|---|
+| 20 µs | 4,3 min |
+| 50 µs | 8,5 min |
+| 100 µs | 17 min |
+
+Ao gerar, a ferramenta avisa quando um C-Script usa `CurrentTime`.
+
+- **Fica bem:** partida e rampas nos primeiros segundos (`if (CurrentTime > 0.1)`).
+- **Distorce:** seno ou cosseno feito com o tempo (`sin(2*M_PI*60*CurrentTime)`),
+  intervalos (`CurrentTime - t_anterior`) e eventos com `fmod(CurrentTime, T)`.
+  Com Ts = 50 µs, um seno de 60 Hz erra ~20 % do pico depois de 1 h.
+- **Não afeta:** o código do PLECS Coder, o ritmo da tarefa, o painel e o
+  osciloscópio. Todos eles usam contadores inteiros.
+
+Para seno, use um **acumulador de fase**: funciona igual no PLECS e na placa,
+sem degrau, por horas. A frequência sai ~2 ppm abaixo, menos que o erro do
+cristal da placa. No bloco, declare 1 estado discreto e o Sample time igual a Ts:
+
+```c
+/* Start  */  DiscState(0) = 0;
+/* Output */  Output(0) = sin(DiscState(0));
+/* Update */  DiscState(0) += 2*M_PI*60.0*SampleTimePeriod(0);
+              if (DiscState(0) >= 2*M_PI) DiscState(0) -= 2*M_PI;
+```
+
+Para intervalos e eventos periódicos, conte passos num estado discreto: some 1
+a cada passo e, ao chegar em `N = T/Ts`, dispare o evento e volte a 0.
+
 ## Estrutura
 
 ```
