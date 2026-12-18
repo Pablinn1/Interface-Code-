@@ -1,0 +1,2 @@
+Copia minima de STM32Cube_FW_F4_V1.28.3/Drivers/CMSIS (STMicroelectronics e Arm), sem alteracoes.
+Licenca Apache-2.0 (LICENSE.txt de cada pasta). So os arquivos que o firmware usa.

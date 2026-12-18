@@ -199,10 +199,22 @@ def block_specs(proj: dict) -> list[dict]:
     raise ConfigError("O projeto nao tem nenhum bloco de codigo (C-Script ou PLECS Coder).")
 
 
+def project_path(proj_dir: Path, p: str) -> Path:
+    """Modelo (.plecs) ou pasta do Coder citados no projeto. Relativo: a partir da pasta do
+    projeto. Caminho que nao existe (projeto levado para outro computador): usa o de mesmo
+    nome ao lado do projeto, se houver."""
+    q = (proj_dir / p).resolve()
+    if not q.exists():
+        near = proj_dir / Path(p).name
+        if near.exists():
+            return near.resolve()
+    return q
+
+
 def _load_block(spec: dict, proj_dir: Path, warnings: list) -> Block:
     kind = spec.get("tipo", "cscript")
     if kind == "cscript":
-        model = (proj_dir / spec["modelo"]).resolve()
+        model = project_path(proj_dir, spec["modelo"])
         cs = pick_cscript(model, spec.get("cscript"))
         who = f"C-Script {cs.path}"
         if cs.num_cont_states or cs.num_zc:
@@ -218,7 +230,7 @@ def _load_block(spec: dict, proj_dir: Path, warnings: list) -> Block:
         b.params = _eval_params(cs, spec.get("parametros", {}), who)
         return b
     if kind == "coder":
-        folder = find_codegen_folder(proj_dir / spec["pasta"])
+        folder = find_codegen_folder(project_path(proj_dir, spec["pasta"]))
         m = read_coder_folder(folder)
         hard = [p for p in m.problems if not p.startswith("aviso")]
         if hard:

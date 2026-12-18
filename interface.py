@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m import toolchain  # noqa: E402
 from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: E402
-from p2m.generator import ConfigError, load_board, make_plan, tunable_params  # noqa: E402
+from p2m.generator import (ConfigError, load_board, make_plan, project_path,  # noqa: E402
+                           tunable_params)
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_coder, describe_model, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -283,9 +284,8 @@ class Handler(BaseHTTPRequestHandler):
     def api_open_project(self, req):
         p = Path(req["path"])
         proj = json.loads(p.read_text(encoding="utf-8"))
-        m = Path(proj.get("modelo", ""))
-        if proj.get("modelo") and not m.is_absolute():
-            proj["modelo"] = str((p.parent / m).resolve())
+        if proj.get("modelo"):
+            proj["modelo"] = str(project_path(p.parent, proj["modelo"]))
         proj = normalize_project(proj, p.parent)
         save_settings(last_project=str(p))
         return dict(project=proj, path=str(p))

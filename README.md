@@ -22,6 +22,9 @@ sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada)
 
 ## Interface
 
+**Outro computador:** siga o [INSTALACAO.md](INSTALACAO.md) (Python, compilador, OpenOCD,
+driver do ST-LINK) e confira com `python plecs2mcu.py verificar`.
+
 Dê dois cliques em **`Abrir plecs2mcu.bat`** (ou `python interface.py`). Abre uma
 janela com três passos:
 
@@ -101,16 +104,17 @@ python plecs2mcu.py listar   C:\caminho\modelo.plecs        # mostra os C-Script
 python plecs2mcu.py listar   C:\caminho\modelo_codegen      # mostra as portas do Coder
 python plecs2mcu.py compilar exemplos\dobra_tensao_f401.json  # gera e compila
 python plecs2mcu.py gravar   exemplos\dobra_tensao_f401.json  # gera, compila e grava
+python plecs2mcu.py verificar                                # confere as ferramentas
 ```
 
-Ferramentas usadas (detectadas sozinhas):
-- compilador e OpenOCD do TSP STM32 do PLECS (`PLECS_TSP\tsp_stm32\bin`);
-- CMSIS do pacote `STM32Cube_FW_F4_*` (ou `_F1_*`, para a Blue Pill) em
-  `%USERPROFILE%\STM32Cube\Repository`.
+Ferramentas (detectadas sozinhas; ordem e configuração no [INSTALACAO.md](INSTALACAO.md)):
+- compilador `arm-none-eabi-gcc`: TSP STM32 do PLECS, PATH, Arm GNU Toolchain ou STM32CubeIDE;
+- OpenOCD (gravação e painel pelo ST-LINK): TSP STM32 do PLECS, PATH ou xPack OpenOCD;
+- CMSIS da ST: vem junto, em `cmsis/` (cópia mínima, Apache-2.0); placa nova com outro chip
+  usa o pacote `STM32Cube_FW_xx` em `%USERPROFILE%\STM32Cube\Repository`.
 
-Outros caminhos podem ser informados no projeto em `"ferramentas"`
+Outros caminhos: `"ferramentas"` no projeto ou em `%USERPROFILE%\.plecs2mcu\interface.json`
 (`gcc_bin`, `openocd_dir`, `cube_f4`, `cube_f1`).
-A Blue Pill usa o CMSIS do pacote `STM32Cube_FW_F1_*`.
 
 ## Arquivo de projeto
 
@@ -390,12 +394,14 @@ p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
-p2m/toolchain.py          compilação e gravação
+p2m/toolchain.py          compilação e gravação; acha compilador, OpenOCD e CMSIS
 p2m/serial_link.py        painel: serial, simulador
 p2m/swd_link.py           painel pelo ST-LINK (OpenOCD + RTT)
 boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
+INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 ```

@@ -85,10 +85,10 @@ class SwdPort:
     """Conexao com a placa pelo ST-LINK, com cara de porta serial."""
 
     def __init__(self, board: dict, settings: dict | None = None):
-        tools = toolchain.find_tools(settings or {})
-        ocd = tools["openocd"]
-        if not ocd.exists():
-            raise RuntimeError(f"OpenOCD nao encontrado em {ocd}.")
+        try:
+            tools = toolchain.find_tools(settings or {}, need_openocd=True)
+        except toolchain.ConfigError as e:
+            raise RuntimeError(str(e))
         self.board = board
         self.log = deque(maxlen=80)
         self.buf = bytearray()
@@ -100,13 +100,7 @@ class SwdPort:
         self._job = None
         self.tcl_port, self.rtt_port = _free_port(), _free_port()
 
-        cfgs = board["openocd_cfg"]
-        cfgs = [cfgs] if isinstance(cfgs, str) else list(cfgs)
-        cmd = [str(ocd), "-s", str(tools["openocd_scripts"])]
-        for c in board.get("openocd_pre", []):
-            cmd += ["-c", c]
-        for c in cfgs:
-            cmd += ["-f", c]
+        cmd = [str(c) for c in toolchain.openocd_base_cmd(tools, board)]
         cmd += ["-c", "gdb_port disabled", "-c", "telnet_port disabled",
                 "-c", f"tcl_port {self.tcl_port}", "-c", "init",
                 "-c", f'rtt setup 0x{RTT_ADDR:08x} {RTT_SEARCH} "SEGGER RTT"',

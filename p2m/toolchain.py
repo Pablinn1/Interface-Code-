@@ -1,6 +1,7 @@
 """Compilacao (arm-none-eabi-gcc) e gravacao (OpenOCD), sem make e sem CubeIDE."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -10,25 +11,148 @@ from pathlib import Path
 from .generator import ConfigError
 
 HOME = Path.home()
+ROOT = Path(__file__).resolve().parent.parent
+VENDOR_CMSIS = ROOT / "cmsis"            # copia minima do CMSIS que vem junto (Apache-2.0)
+USER_SETTINGS = HOME / ".plecs2mcu" / "interface.json"
 DEFAULT_TSP_BIN = HOME / "Documents/Plexim/PLECS 5.0 (64 bit)/PLECS_TSP/tsp_stm32/bin"
 DEFAULT_CUBE = HOME / "STM32Cube/Repository"
+GCC_EXE, OCD_EXE = "arm-none-eabi-gcc.exe", "openocd.exe"
+
+SETUP_HINT = "Veja o guia INSTALACAO.md (na pasta do Coder_Gen)."
 
 
-def find_tools(settings: dict) -> dict:
-    tsp = Path(settings.get("tsp_bin") or os.environ.get("P2M_TSP_BIN") or DEFAULT_TSP_BIN)
-    gcc_dir = Path(settings.get("gcc_bin") or tsp / "gcc-arm-none-eabi/bin")
-    gcc = gcc_dir / "arm-none-eabi-gcc.exe"
-    if not gcc.exists():
-        w = shutil.which("arm-none-eabi-gcc")
-        if not w:
-            raise ConfigError("Nao achei o compilador arm-none-eabi-gcc. Informe a pasta em "
-                              "\"ferramentas\": {\"gcc_bin\": \"...\"}.")
-        gcc = Path(w); gcc_dir = gcc.parent
-    ocd_root = Path(settings.get("openocd_dir") or tsp / "openocd")
-    return dict(gcc=gcc, objcopy=gcc_dir / gcc.name.replace("gcc", "objcopy"),
-                size=gcc_dir / gcc.name.replace("gcc", "size"),
-                openocd=ocd_root / "bin/openocd.exe",
-                openocd_scripts=ocd_root / "share/openocd/scripts")
+def tool_settings(project: dict | None = None) -> dict:
+    """Pastas das ferramentas. As do projeto ("ferramentas" no .json) valem mais que as
+    deste computador (chave "ferramentas" em ~/.plecs2mcu/interface.json)."""
+    try:
+        user = json.loads(USER_SETTINGS.read_text(encoding="utf-8")).get("ferramentas") or {}
+    except (OSError, ValueError, AttributeError):
+        user = {}
+    if not isinstance(user, dict):
+        user = {}
+    return {**user, **(project or {})}
+
+
+def _program_dirs() -> list[Path]:
+    return [Path(os.environ[v]) for v in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(v)]
+
+
+def _newest(paths) -> list[Path]:
+    """Mais novas primeiro (as pastas trazem a versao no nome; 14.3 vem antes de 9.2)."""
+    def key(p: Path):
+        return [(1, int(t), "") if t.isdigit() else (0, 0, t)
+                for t in re.split(r"(\d+)", str(p).lower())]
+    return sorted((p for p in paths if p.is_dir()), key=key, reverse=True)
+
+
+def _gcc_candidates(s: dict) -> list[tuple[Path, str]]:
+    """(pasta bin, de onde veio), na ordem em que sao tentadas."""
+    tsp = Path(s.get("tsp_bin") or os.environ.get("P2M_TSP_BIN") or DEFAULT_TSP_BIN)
+    out = [(tsp / "gcc-arm-none-eabi/bin", "PLECS TSP")]
+    w = shutil.which("arm-none-eabi-gcc")
+    if w:
+        out.append((Path(w).parent, "PATH"))
+    for pf in _program_dirs():          # instalador da Arm (Arm GNU Toolchain / GNU Arm Embedded)
+        for pat in ("Arm GNU Toolchain arm-none-eabi/*/bin", "GNU Arm Embedded Toolchain/*/bin"):
+            out += [(p, "Arm GNU Toolchain") for p in _newest(pf.glob(pat))]
+    for ide in _newest(Path("C:/ST").glob("STM32CubeIDE*")):
+        plug = ide / "STM32CubeIDE/plugins"
+        out += [(p / "tools/bin", "STM32CubeIDE") for p in
+                _newest(plug.glob("com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32*win32*"))]
+    return out
+
+
+def _ocd_candidates(s: dict) -> list[tuple[Path, str]]:
+    """(pasta raiz do OpenOCD, de onde veio). O OpenOCD do STM32CubeIDE nao entra: e uma
+    versao da ST com outros scripts (sem as placas que usamos)."""
+    tsp = Path(s.get("tsp_bin") or os.environ.get("P2M_TSP_BIN") or DEFAULT_TSP_BIN)
+    out = [(tsp / "openocd", "PLECS TSP")]
+    w = shutil.which("openocd")
+    if w:
+        out.append((Path(w).parent.parent, "PATH"))
+    for pf in _program_dirs():
+        out += [(p, "xPack") for p in _newest(pf.glob("xpack-openocd*"))]
+    out += [(p, "xPack") for p in _newest(Path("C:/").glob("xpack-openocd*"))]
+    appdata = os.environ.get("APPDATA")
+    if appdata:                         # instalado pelo xpm
+        out += [(p / ".content", "xPack") for p in
+                _newest((Path(appdata) / "xPacks/@xpack-dev-tools/openocd").glob("*"))]
+    return out
+
+
+def _ocd_root(p: Path) -> Path:
+    """Aceita a pasta raiz do OpenOCD ou a propria pasta bin."""
+    return p.parent if (p / OCD_EXE).is_file() and not (p / "bin" / OCD_EXE).is_file() else p
+
+
+def _ocd_scripts(root: Path) -> Path | None:
+    """Pasta de scripts conforme o pacote; None = o proprio OpenOCD acha (xPack)."""
+    for sub in ("share/openocd/scripts", "openocd/scripts", "scripts"):
+        if (root / sub / "interface").is_dir():
+            return root / sub
+    return None
+
+
+def find_gcc(settings: dict | None = None) -> tuple[Path, str]:
+    s = tool_settings(settings)
+    explicit = s.get("gcc_bin") or os.environ.get("P2M_GCC_BIN")
+    if explicit:
+        p = Path(explicit)
+        p = p.parent if p.is_file() else p
+        if not (p / GCC_EXE).is_file():
+            raise ConfigError(f"O compilador nao esta na pasta informada em gcc_bin ({p}): falta "
+                              f"{GCC_EXE}. Aponte para a pasta 'bin' do Arm GNU Toolchain.")
+        return p / GCC_EXE, "configurado"
+    for d, origin in _gcc_candidates(s):
+        if (d / GCC_EXE).is_file():
+            return d / GCC_EXE, origin
+    raise ConfigError("Nao achei o compilador arm-none-eabi-gcc. Instale o Arm GNU Toolchain "
+                      "(marque a opcao que o coloca no PATH) ou o STM32CubeIDE, ou informe a pasta em "
+                      "\"ferramentas\": {\"gcc_bin\": \"...\"}. " + SETUP_HINT)
+
+
+def find_openocd(settings: dict | None = None) -> tuple[Path, Path | None, str]:
+    s = tool_settings(settings)
+    explicit = s.get("openocd_dir") or os.environ.get("P2M_OPENOCD_DIR")
+    if explicit:
+        root = _ocd_root(Path(explicit))
+        if not (root / "bin" / OCD_EXE).is_file():
+            raise ConfigError(f"O OpenOCD nao esta na pasta informada em openocd_dir ({root}): "
+                              f"falta bin\\{OCD_EXE}.")
+        return root / "bin" / OCD_EXE, _ocd_scripts(root), "configurado"
+    for root, origin in _ocd_candidates(s):
+        if (root / "bin" / OCD_EXE).is_file():
+            return root / "bin" / OCD_EXE, _ocd_scripts(root), origin
+    raise ConfigError("Nao achei o OpenOCD (programa que grava a placa). Instale o xPack OpenOCD "
+                      "e ponha a pasta 'bin' dele no PATH, ou informe a pasta em "
+                      "\"ferramentas\": {\"openocd_dir\": \"...\"}. " + SETUP_HINT)
+
+
+def find_tools(settings: dict | None = None, need_openocd: bool = False) -> dict:
+    """Compilador sempre; OpenOCD so e exigido para gravar ou conectar pelo ST-LINK."""
+    gcc, _ = find_gcc(settings)
+    gcc_dir = gcc.parent
+    tools = dict(gcc=gcc, objcopy=gcc_dir / gcc.name.replace("gcc", "objcopy"),
+                 size=gcc_dir / gcc.name.replace("gcc", "size"), openocd=None, openocd_scripts=None)
+    try:
+        tools["openocd"], tools["openocd_scripts"], _ = find_openocd(settings)
+    except ConfigError:
+        if need_openocd:
+            raise
+    return tools
+
+
+def openocd_base_cmd(tools: dict, board: dict) -> list:
+    """openocd [-s scripts] [comandos antes] -f <cfg>... para a placa."""
+    cmd = [tools["openocd"]]
+    if tools.get("openocd_scripts"):
+        cmd += ["-s", tools["openocd_scripts"]]
+    for c in board.get("openocd_pre", []):
+        cmd += ["-c", c]
+    cfgs = board["openocd_cfg"]
+    for c in ([cfgs] if isinstance(cfgs, str) else list(cfgs)):
+        cmd += ["-f", c]
+    return cmd
 
 
 # familias: pacote da ST com o CMSIS, pasta do dispositivo e arquivo system_*.c
@@ -45,21 +169,29 @@ def family_info(board: dict) -> dict:
     return FAMILIES[fam]
 
 
-def find_cube(settings: dict, family: str = "stm32f4") -> Path:
-    tag = FAMILIES[family]["cube"]
+def find_cube(settings: dict | None, family: str = "stm32f4", startup: str | None = None) -> Path:
+    """Pasta com Drivers/CMSIS da familia: a configurada, a copia que vem junto (cmsis/) ou
+    o pacote STM32Cube_FW_xx mais novo. Com 'startup', so serve a que tem esse arquivo
+    (uma placa nova pode usar um chip que a copia minima nao traz)."""
+    s = tool_settings(settings)
+    fam = FAMILIES[family]
+    tag = fam["cube"]
     key = f"cube_{tag.lower()}"
-    if settings.get(key):
-        return Path(settings[key])
-    cands = sorted(p for p in DEFAULT_CUBE.glob(f"STM32Cube_FW_{tag}_V*")
-                   if p.is_dir() and (p / "Drivers/CMSIS").is_dir())
-    if not cands:
-        raise ConfigError(f"Nao achei o pacote STM32Cube_FW_{tag} (drivers CMSIS da ST). Instale "
-                          f"pelo STM32CubeMX/IDE ou informe \"ferramentas\": {{\"{key}\": \"...\"}}.")
-    return cands[-1]
+    if s.get(key):
+        return Path(s[key])
+    cands = [VENDOR_CMSIS / tag] + list(reversed(sorted(
+        p for p in DEFAULT_CUBE.glob(f"STM32Cube_FW_{tag}_V*") if p.is_dir())))
 
-
-def find_cube_f4(settings: dict) -> Path:
-    return find_cube(settings, "stm32f4")
+    def ok(p: Path) -> bool:
+        dev = p / "Drivers/CMSIS/Device/ST" / fam["dev"]
+        return (p / "Drivers/CMSIS/Include").is_dir() and \
+            (not startup or (dev / "Source/Templates/gcc" / startup).is_file())
+    for p in cands:
+        if ok(p):
+            return p
+    raise ConfigError(f"Nao achei os arquivos CMSIS da ST para este chip ({startup or tag}). Instale "
+                      f"o pacote STM32Cube_FW_{tag} pelo STM32CubeIDE/MX ou informe "
+                      f"\"ferramentas\": {{\"{key}\": \"...\"}}.")
 
 
 def arch_flags(board: dict) -> list[str]:
@@ -102,7 +234,7 @@ def _friendly_compile_error(log: str) -> str:
 def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dict:
     tools = find_tools(settings)
     fam = family_info(board)
-    cube = find_cube(settings, board.get("family", "stm32f4"))
+    cube = find_cube(settings, board.get("family", "stm32f4"), board["startup"])
     dev = cube / "Drivers/CMSIS/Device/ST" / fam["dev"]
     startup = dev / "Source/Templates/gcc" / board["startup"]
     system_c = dev / "Source/Templates" / fam["system"]
@@ -167,19 +299,11 @@ OCD_BUSY_MSG = ("O ST-LINK esta ocupado por outro programa: outra janela do Code
 
 
 def flash(board: dict, elf: Path, settings: dict) -> str:
-    tools = find_tools(settings)
-    if not tools["openocd"].exists():
-        raise ConfigError(f"OpenOCD nao encontrado em {tools['openocd']}.")
+    tools = find_tools(settings, need_openocd=True)
     elf_s = str(elf).replace("\\", "/")
     # "openocd_cfg": um arquivo (placa com ST-LINK embutido) ou uma lista
     # (ex.: ST-LINK V2 avulso + alvo); "openocd_pre": comandos antes dos arquivos
-    cfgs = board["openocd_cfg"]
-    cfgs = [cfgs] if isinstance(cfgs, str) else list(cfgs)
-    cmd = [tools["openocd"], "-s", tools["openocd_scripts"]]
-    for c in board.get("openocd_pre", []):
-        cmd += ["-c", c]
-    for c in cfgs:
-        cmd += ["-f", c]
+    cmd = openocd_base_cmd(tools, board)
     # depois de gravar, le o inicio da memoria: se o endereco 0 nao for a flash,
     # a placa deu partida pelo carregador da ST (BOOT0 em 1) e o programa nao roda
     rc, log = _run(cmd + ["-c", f"program {{{elf_s}}} verify reset", "-c", "sleep 100",

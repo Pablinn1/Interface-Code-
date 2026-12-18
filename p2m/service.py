@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .coder_reader import find_codegen_folder, read_coder_folder
 from .emitter import emit
-from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names,
+from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
                         block_specs, complementary_pairs, load_board, make_plan,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
@@ -206,7 +206,7 @@ def normalize_project(proj: dict, proj_dir: Path) -> dict:
     """Converte projetos antigos (um C-Script, sinais por numero) para o formato em blocos."""
     if proj.get("blocos"):
         return proj
-    model = (proj_dir / proj["modelo"]).resolve()
+    model = project_path(proj_dir, proj["modelo"])
     cs = pick_cscript(model, proj.get("cscript"))
     name = cs.name
     names = {"in": _cs_names(cs.widths("NumInputs"), "u"),
@@ -237,7 +237,7 @@ def describe_block(spec: dict, proj_dir: Path) -> dict:
                 problems=[], warnings=[], code={}, params=[], label="")
     try:
         if kind == "coder":
-            d = describe_coder(proj_dir / spec["pasta"])
+            d = describe_coder(project_path(proj_dir, spec["pasta"]))
             base.update(name=spec.get("nome") or d["name"], inputs=d["inputs"], outputs=d["outputs"],
                         ts=d["ts"], problems=d["problems"], warnings=d["warnings"], code=d["code"],
                         label=f"{Path(d['folder']).name.removesuffix('_codegen')}/{d['base']}",
@@ -245,7 +245,7 @@ def describe_block(spec: dict, proj_dir: Path) -> dict:
                                   float_type=d["float_type"]))
             base["spec"]["pasta"] = d["folder"]
         else:
-            model = (proj_dir / spec["modelo"]).resolve()
+            model = project_path(proj_dir, spec["modelo"])
             m = describe_model(model)
             c = next((c for c in m["cscripts"] if c["path"] == spec.get("cscript")
                       or c["name"] == spec.get("cscript")), None)

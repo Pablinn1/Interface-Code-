@@ -5,6 +5,7 @@ Uso:
   python plecs2mcu.py gerar   <projeto.json>       gera o codigo
   python plecs2mcu.py compilar <projeto.json>      gera e compila
   python plecs2mcu.py gravar  <projeto.json>       gera, compila e grava na placa
+  python plecs2mcu.py verificar                    confere se este computador tem tudo
 """
 from __future__ import annotations
 
@@ -105,11 +106,73 @@ def cmd_projeto(path: Path, action: str):
 
     print("Gravando na placa...")
     toolchain.flash(b, res["elf"], settings)
-    porta = "do adaptador USB-serial" if b.get("family") == "stm32f1" else "do ST-LINK"
-    print(f"Pronto! A placa ja esta rodando. Telemetria na porta COM {porta}, 115200 baud.")
+    if b.get("family") == "stm32f1":
+        print("Pronto! A placa ja esta rodando. Painel pelo ST-LINK (SWD) ou pela porta COM de "
+              "um adaptador USB-serial, 115200 baud.")
+    else:
+        print("Pronto! A placa ja esta rodando. Painel pela porta COM do ST-LINK, 115200 baud.")
+
+
+def cmd_verificar() -> int:
+    """Confere o que a interface precisa neste computador (veja INSTALACAO.md)."""
+    import platform
+    import subprocess
+    falhas = 0
+
+    def linha(ok, item, txt):
+        nonlocal falhas
+        falhas += 0 if ok else 1
+        print(f"  [{'ok' if ok else '!!'}] {item:12s} {txt}")
+
+    def versao(exe):
+        try:
+            r = subprocess.run([str(exe), "--version"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=20)
+            return ((r.stdout or "") + (r.stderr or "")).strip().splitlines()[0]
+        except (OSError, IndexError, subprocess.SubprocessError):
+            return "(nao respondeu)"
+
+    print("Coder_Gen: conferindo este computador\n")
+    py = sys.version_info
+    linha(py >= (3, 10), "Python", f"{platform.python_version()} ({sys.executable})"
+          + ("" if py >= (3, 10) else "  -> precisa do 3.10 ou mais novo"))
+    try:
+        import serial
+        linha(True, "pyserial", serial.__version__)
+    except ImportError:
+        linha(False, "pyserial", "falta: pip install pyserial (sem ele o painel nao abre a porta COM)")
+    try:
+        gcc, origem = toolchain.find_gcc()
+        linha(True, "compilador", f"{versao(gcc)}\n{'':18s}{gcc}  [{origem}]")
+    except ConfigError as e:
+        linha(False, "compilador", str(e))
+    try:
+        ocd, scripts, origem = toolchain.find_openocd()
+        linha(True, "OpenOCD", f"{versao(ocd)}\n{'':18s}{ocd}  [{origem}]")
+    except ConfigError as e:
+        linha(False, "OpenOCD", str(e))
+    from p2m.generator import load_board
+    from p2m.service import list_boards
+    for bd in list_boards():
+        try:
+            b = load_board(bd["id"])
+            fam = b.get("family", "stm32f4")
+            cube = toolchain.find_cube(None, fam, b["startup"])
+            linha(True, "CMSIS", f"{b['name']}: {cube}")
+        except (ConfigError, KeyError) as e:
+            linha(False, "CMSIS", f"{bd.get('name', bd.get('id'))}: {e}")
+    from p2m.serial_link import list_ports
+    st = [p for p in list_ports() if p.get("stlink")]
+    print(f"  [--] {'placa':12s} " + (", ".join(f"{p['port']} ({p['desc']})" for p in st) if st else
+          "nenhuma porta COM de ST-LINK agora (normal sem a Nucleo no USB; a Blue Pill nao tem)"))
+    print("\nTudo certo: abra a interface com 'Abrir plecs2mcu.bat'." if not falhas else
+          f"\n{falhas} item(ns) faltando. Veja INSTALACAO.md.")
+    return 1 if falhas else 0
 
 
 def main(argv):
+    if len(argv) == 2 and argv[1] == "verificar":
+        return cmd_verificar()
     if len(argv) < 3 or argv[1] not in ("listar", "gerar", "compilar", "gravar"):
         print(__doc__)
         return 2
