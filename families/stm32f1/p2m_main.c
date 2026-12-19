@@ -747,9 +747,14 @@ static void task_timer_init(void)
     TIM2->CR1 = 0;
     TIM2->PSC = P2M_TASK_PSC;
     TIM2->ARR = P2M_TASK_ARR;
-    TIM2->CR2 = (2u << TIM_CR2_MMS_Pos);              /* TRGO = update */
+    /* O UG carrega PSC e ARR, mas com TRGO = update (ou reset) ele tambem dispararia o ADC,
+     * ja ligado: uma leitura fora de hora, medida contra o CNT inicial (a "ocupacao maxima"
+     * mostrava ~80 % no pico). Com TRGO = enable, o UG nao sai para o ADC. */
+    TIM2->CR2 = (1u << TIM_CR2_MMS_Pos);              /* TRGO = enable (timer parado: 0) */
     TIM2->EGR = TIM_EGR_UG;
     TIM2->SR = 0;
+    (void)TIM2->SR;                                   /* espera as escritas chegarem ao timer */
+    TIM2->CR2 = (2u << TIM_CR2_MMS_Pos);              /* TRGO = update */
 #if P2M_SYNC
     /* ADC sincronizado com o PWM: o TIM2 vira escravo do timer do PWM e so parte
      * quando ele liga, no mesmo ciclo de clock (modo gatilho). Como o periodo da
