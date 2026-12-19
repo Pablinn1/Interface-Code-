@@ -114,4 +114,5 @@ de mesmo nome que estiver ao lado do `.json`.
 - Simulação de PC novo (pasta pessoal vazia, sem TSP, caminhos com espaço e acento, compilador
   GCC 14.3 do STM32CubeIDE): `verificar`, compilação das duas placas e de um projeto com Coder,
   e a interface abrindo e compilando projetos. Tudo certo, sem avisos no código do firmware.
-- Ainda falta: um segundo PC de verdade, e gravar e rodar na placa um firmware feito com o GCC 14.
+- Outros computadores de verdade, seguindo este guia: funcionou (dezembro de 2026).
+- Ainda sem registro: gravar e rodar na placa um firmware feito com o GCC 14.
