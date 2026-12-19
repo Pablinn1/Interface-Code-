@@ -64,6 +64,7 @@ extern const p2m_pwm_t    p2m_pwm[];
 extern const p2m_pwmn_t   p2m_pwmn[];
 extern const p2m_dout_t   p2m_dout[];
 extern const char * const p2m_u_names[];
+extern const uint8_t p2m_uvis[];      /* entradas mostradas no painel (indices de p2m_u) */
 extern const char * const p2m_y_names[];
 
 #endif

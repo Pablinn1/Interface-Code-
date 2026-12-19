@@ -342,8 +342,9 @@ class Handler(BaseHTTPRequestHandler):
         if req["port"] == SIM_PORT and req.get("project"):
             try:   # o simulador imita os sinais do projeto aberto
                 plan = make_plan(req["project"], project_dir(req))
-                sim = dict(names=[s.name for s in plan.u + plan.y], ts=plan.ts,
-                           label=plan.label, nu=len(plan.u), auto_arm=plan.auto_arm,
+                shown = plan.panel_inputs()
+                sim = dict(names=[s.name for s in shown + plan.y], ts=plan.ts,
+                           label=plan.label, nu=len(shown), auto_arm=plan.auto_arm,
                            params=[(q["name"], q["value"]) for q in tunable_params(plan)])
             except Exception:
                 sim = None

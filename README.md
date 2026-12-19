@@ -41,7 +41,8 @@ janela com três passos:
    ocupação, estouros e os valores dos sinais. Tem um **osciloscópio**: a placa
    grava até 500 amostras dos sinais dos blocos (até 8 sinais), com gatilho,
    pré-disparo e janela de 50 µs·500 até 50 s; a tela mostra o gráfico, média,
-   mínimo, máximo, pico a pico e RMS, e exporta CSV. A porta "Simulador" testa a
+   mínimo, máximo, pico a pico e RMS, e exporta CSV. Entrada que recebe a saída de outro
+   bloco não aparece: veja a saída de origem (num laço, a entrada está um passo atrás). A porta "Simulador" testa a
    tela sem placa (imita os sinais do projeto aberto).
    **Parâmetros ao vivo**: muda valores com a placa rodando, sem recompilar
    (ex.: Vref, Kp). Valem os `Parameters` dos C-Scripts e, no Coder, os
@@ -58,6 +59,22 @@ janela com três passos:
    discreto igual ao período da tarefa.
 3. *Coder options* → Target **Generic** → *Build*. Sai uma pasta `<modelo>_codegen`;
    é essa pasta que entra no passo 1.
+
+#### Planta feita de componentes (HIL)
+
+O circuito pode ser montado com componentes (fonte, R, L, C, medidores) em vez de funções de
+transferência. Conferido com um buck médio de 12 V para 5 V:
+
+- Entradas do subsistema comandam **fontes controladas** (ex.: duty × Vin numa fonte de tensão);
+  as saídas vêm de voltímetros e amperímetros.
+- Nas fontes controladas, escolha *Discretization behavior* = **Zero-order hold**. O padrão do
+  PLECS, *First-order hold*, interpola entre dois passos, mas o duty fica parado durante o
+  período. Na conta do buck da Bancada 3 (Ts 50 µs), comparada com a simulação de passo variável
+  do PLECS, o erro nos degraus foi de 110 a 190 mV com *First-order* e menos de 0,1 mV com
+  *Zero-order*.
+- Controle em um bloco e planta em outro formam um laço: o primeiro da lista usa o valor do passo
+  anterior do segundo. Para a simulação do PLECS ficar igual à placa, ponha um *Delay* de 1 passo
+  na medida que vai para o controle.
 
 O projeto é salvo no mesmo `.json` usado pela linha de comando. A janela é uma
 página servida só para o próprio computador (127.0.0.1, com chave de acesso);
@@ -211,7 +228,7 @@ A placa **parte desarmada**: pinos de PWM em 0 (saída comum, não ficam soltos;
 no PWM complementar, os dois pinos do par),
 saídas digitais em 0 e os blocos parados. As entradas continuam sendo lidas, então dá
 para conferir os sensores no painel antes de ligar. **Armar** (painel ao vivo) reinicia
-os blocos do estado inicial e liga as saídas.
+os blocos do estado inicial, zera os sinais entre eles e liga as saídas.
 
 | Evento | O que acontece |
 |---|---|

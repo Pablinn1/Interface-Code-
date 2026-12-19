@@ -68,7 +68,8 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
     ubus = uart.get("bus", "apb1")
     uclk = apb1 if ubus == "apb1" else int(c["apb2_mhz"] * 1e6)
     # osciloscopio: ate 8 sinais, buffer de ~8 KB (~0,4 s a 115200 baud)
-    scope_ch = max(1, min(nu + ny, 8))
+    uvis = plan.panel_inputs()
+    scope_ch = max(1, min(len(uvis) + ny, 8))
     scope_n = min(500, 8192 // (4 * scope_ch))
     tx_p, tx_n = _port_pin(uart["tx"])
     rx_p, rx_n = _port_pin(uart["rx"])
@@ -82,6 +83,7 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_FORCE_FLOAT {int(force_float)}",
         f"#define P2M_ON_OVERRUN_STOP {int(on_overrun_stop)}",
         f"#define P2M_NUM_U {nu}", f"#define P2M_NUM_Y {ny}",
+        f"#define P2M_NUM_UVIS {len(uvis)}   /* entradas no painel (sem as que vem de outro bloco) */",
         f"#define P2M_NUM_AIN {len(plan.ain)}", f"#define P2M_NUM_DIN {len(plan.din)}",
         f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
         f"#define P2M_NUM_DOUT {len(plan.dout)}",
@@ -240,7 +242,8 @@ def _emit_io(plan: Plan, out: Path):
         io.append(arr("p2m_pwmn_t", "p2m_pwmn", pwmn, "{0}"))
     io += [arr("p2m_dout_t", "p2m_dout", dout, "{0}"),
            arr("char * const", "p2m_u_names", [clean(s.name) for s in plan.u], '""'),
-           arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""')]
+           arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""'),
+           arr("uint8_t", "p2m_uvis", [f"{s.flat}  /* {s.name} */" for s in plan.panel_inputs()], "0")]
     (out / "p2m_io.c").write_text("\n".join(io), encoding="utf-8")
 
 
@@ -309,7 +312,8 @@ def _emit_model(plan: Plan, out: Path):
                        f"void p2m_cs{k}_update(void); void p2m_cs{k}_terminate(void);")
     src.append("")
 
-    start = []
+    # saidas da rodada anterior nao podem entrar no 1o passo (laco entre blocos usa o passo anterior)
+    start = [f"    for (int i = 0; i < {ny}; i++) p2m_y[i] = 0.0f;"] if ny else []
     for b in plan.blocks:
         if b.kind == "cscript":
             start.append(f"    p2m_cs{b.cs_index}_start();")

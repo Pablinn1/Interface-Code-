@@ -533,7 +533,7 @@ static float scope_level, scope_prev;
 
 static inline float sig_value(uint32_t k)
 {
-    return (k < P2M_NUM_U) ? p2m_u[k] : p2m_y[k - P2M_NUM_U];
+    return (k < P2M_NUM_UVIS) ? p2m_u[p2m_uvis[k]] : p2m_y[k - P2M_NUM_UVIS];
 }
 
 static inline void scope_sample(void)
@@ -802,7 +802,7 @@ static void start_all(void)
  *   A  arma (liga as saidas)    D  desarma    Z  reinicia a placa
  *   H  sinal de vida: armada pelo painel, desarma se ficar 1 s sem receber nada
  */
-#define P2M_NUM_SIG (P2M_NUM_U + P2M_NUM_Y)
+#define P2M_NUM_SIG (P2M_NUM_UVIS + P2M_NUM_Y)
 #define P2M_TELE_SIG (P2M_NUM_SIG < 16 ? P2M_NUM_SIG : 16)
 
 static void send_info(void)
@@ -811,11 +811,11 @@ static void send_info(void)
     uart_putg(P2M_TS);
     uart_putc('|'); uart_putu(P2M_SCOPE_N);
     uart_putc('|'); uart_putu(P2M_SCOPE_CH);
-    uart_putc('|'); uart_putu(P2M_NUM_U);
+    uart_putc('|'); uart_putu(P2M_NUM_UVIS);
     uart_putc('|');
-    for (int i = 0; i < P2M_NUM_U; i++) { if (i) uart_putc(','); uart_puts(p2m_u_names[i]); }
+    for (int i = 0; i < P2M_NUM_UVIS; i++) { if (i) uart_putc(','); uart_puts(p2m_u_names[p2m_uvis[i]]); }
     for (int i = 0; i < P2M_NUM_Y; i++) {
-        if (i || P2M_NUM_U) uart_putc(',');
+        if (i || P2M_NUM_UVIS) uart_putc(',');
         uart_puts(p2m_y_names[i]);
     }
     uart_putc('\n');

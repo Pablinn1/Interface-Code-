@@ -75,6 +75,11 @@ class Plan:
     brk: dict | None = None        # entrada de break por hardware do timer avancado (TIM1)
     uart_off: bool = False         # pinos da serial usados por outra coisa: painel so pelo ST-LINK
 
+    def panel_inputs(self) -> list:
+        """Entradas mostradas no painel: as que vem de outro bloco repetem a saida de origem."""
+        linked = {dst.flat for dst, _ in self.links}
+        return [s for s in self.u if s.flat not in linked]
+
 
 # ---------------------------------------------------------------- carga
 
