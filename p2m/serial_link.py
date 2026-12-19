@@ -93,6 +93,9 @@ class SerialLink:
                 if "Access is denied" in msg or "PermissionError" in msg:
                     raise RuntimeError(f"A porta {port} esta ocupada por outro programa "
                                        "(PuTTY, PowerShell, PLECS...). Feche-o e tente de novo.")
+                if "FileNotFoundError" in msg:
+                    raise RuntimeError(f"A porta {port} nao existe agora: a placa esta sem energia ou "
+                                       f"o cabo USB esta solto.\n\nDetalhes tecnicos:\n{msg}")
                 raise RuntimeError(f"Nao consegui abrir {port}: {msg}")
         self.ser, self.port = ser, port
         self.thread = threading.Thread(target=self._reader, args=(ser,), daemon=True)
@@ -250,7 +253,9 @@ class SerialLink:
     def status(self) -> dict:
         alive = self.ser is not None
         silent = alive and (time.time() - self.tele_at > 2.0)
-        return dict(connected=alive, port=self.port, error=self.error, info=self.info,
+        # link_error, e nao "error": a tela trata "error" como falha do pedido e ignorava o resto,
+        # deixando "conectado" e "ARMADA" na tela com o cabo fora
+        return dict(connected=alive, port=self.port, link_error=self.error, info=self.info,
                     tele=self.tele, silent=silent, stop_reason=self.stop_reason,
                     log=list(self.log)[-8:], scope_seq=self.scope_seq, armed=self.armed,
                     legacy=self.legacy, params=self.params)

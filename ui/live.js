@@ -8,6 +8,7 @@ const DECIMS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const L = {
   st: null, polling: false, running: false, armedAt: 0, scope: null, seq: 0,
   hidden: {}, hoverX: null, lastWinKey: "", progKey: "", hist: [], levelAuto: true,
+  lost: null, reviving: false, connecting: false, portPick: null,
 };
 
 function fmtT(s) {
@@ -30,17 +31,68 @@ const portName = p => p === "STLINK" ? "ST-LINK" : p;
 
 async function refreshPorts() {
   const r = await api("ports");
-  if (r.error) return;
-  const cur = $("#portSel").value || r.connected || r.last;
+  if (r.error) return null;
   $("#portSel").innerHTML = r.ports.map(p =>
     `<option value="${esc(p.port)}">${esc(p.port === "SIMULADOR" || p.swd ? p.desc : `${p.port} — ${p.desc}`)}${p.stlink ? "  ✓ ST-LINK" : ""}</option>`).join("");
   /* sem porta COM de ST-LINK (ex.: Blue Pill com ST-LINK V2 avulso): pelo cabo de gravacao */
-  const pick = r.ports.find(p => p.port === cur) || r.ports.find(p => p.stlink) ||
+  /* a porta que caiu, a conectada, a escolhida aqui ou a ultima usada. Nunca "a que estava na
+     lista": sem a placa a lista pula para outra, e la ficaria quando a placa voltasse */
+  const want = [L.lost, r.connected, L.portPick, r.last].find(x => x && r.ports.some(p => p.port === x));
+  const pick = r.ports.find(p => p.port === want) || r.ports.find(p => p.stlink) ||
     r.ports.find(p => p.swd) || r.ports[0];
   if (pick) $("#portSel").value = pick.port;
+  return r;
+}
+
+async function searchPorts() {                  /* botao ↻: sempre responde alguma coisa */
+  const r = await refreshPorts();
+  if (!r) return;
+  const st = r.ports.filter(p => p.stlink).map(p => p.port);
+  toast(L.st && L.st.connected ? `Já conectado em ${portName(L.st.port)}.`
+    : st.length ? `Placa encontrada em ${st.join(", ")}.` + (L.lost ? " Reconectando…" : " Clique em Conectar.")
+    : "Nenhuma placa com porta COM encontrada. Confira o cabo USB.");
+}
+
+/* devolve null se conectou, ou o erro */
+async function connectTo(port) {
+  if (L.connecting) return { message: "Já há uma conexão em andamento." };
+  L.connecting = true;
+  try {
+    /* o simulador imita o projeto; pelo ST-LINK o servidor precisa saber a placa */
+    const sim = (port === "SIMULADOR" && S.blocks.length) || port === "STLINK"
+      ? { project: buildProject(), project_path: S.projectPath } : {};
+    const r = await api("connect", { port, ...sim });
+    if (r.error) return r.error;
+    L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = ""; L.hist = []; L.levelAuto = true;
+    L.running = false; L.lost = null;
+    return null;
+  } finally { L.connecting = false; }
+}
+
+/* A conexao caiu sem ninguem pedir (cabo solto, placa sem energia): espera a porta voltar e
+   reconecta. So o painel volta: a placa volta desarmada e quem arma e o usuario. */
+async function revive() {
+  if (L.reviving) return;
+  L.reviving = true;
+  while (L.lost && !S.lost) {
+    await new Promise(ok => setTimeout(ok, L.lost === "STLINK" ? 3000 : 1000));
+    if (!L.lost || S.lost || L.connecting) continue;
+    const r = await api("ports"), port = L.lost;
+    if (r.error || !port || !r.ports.some(p => p.port === port)) continue;
+    const err = await connectTo(port);          /* a porta aparece antes de a placa ficar pronta: insiste */
+    if (err) continue;
+    await refreshPorts();
+    toast(`Placa de volta em ${portName(port)}. Arme de novo se quiser continuar.`);
+    renderLive();
+    startPolling();
+  }
+  L.reviving = false;
 }
 
 async function toggleConnect() {
+  if (L.connecting) return;
+  const lost = L.lost;
+  L.lost = null;
   if (L.st && L.st.connected) {
     stopScope(true);
     L.st = await api("disconnect");
@@ -48,12 +100,13 @@ async function toggleConnect() {
     const port = $("#portSel").value;
     $("#connState").className = "pill wait";
     $("#connState").textContent = port === "STLINK" ? "conectando pelo ST-LINK…" : "conectando…";
-    /* o simulador imita o projeto; pelo ST-LINK o servidor precisa saber a placa */
-    const sim = (port === "SIMULADOR" && S.blocks.length) || port === "STLINK"
-      ? { project: buildProject(), project_path: S.projectPath } : {};
-    const r = await api("connect", { port, ...sim });
-    if (r.error) { L.st = null; $("#liveMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderLive(); return; }
-    L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = ""; L.hist = []; L.levelAuto = true;
+    const err = await connectTo(port);
+    if (err && lost === port) {                 /* ainda sem cabo: continua esperando */
+      L.lost = lost; renderLive(); revive();
+      toast("A placa ainda não voltou. Assim que o cabo for ligado, o painel reconecta sozinho.");
+      return;
+    }
+    if (err) { L.st = null; renderLive(); $("#liveMsg").innerHTML = msgBox("err", esc(err.message), err.details); return; }
   }
   renderLive();
   startPolling();
@@ -63,7 +116,11 @@ function startPolling() {
   if (L.polling) return;
   L.polling = true;
   const tick = async () => {
-    if (S.lost || !(L.st && L.st.connected)) { L.polling = false; return; }
+    if (S.lost || !(L.st && L.st.connected)) {
+      L.polling = false;
+      if (!S.lost && L.st && L.st.link_error && L.st.port) { L.lost = L.st.port; L.running = false; renderLive(); revive(); }
+      return;
+    }
     const r = await api("live");
     if (!r.error) {
       L.st = r;
@@ -87,12 +144,14 @@ function renderLive() {
   $("#btnConnect").className = on ? "" : "primary";
   $("#portSel").disabled = on;
   const pill = $("#connState");
-  if (!on) { pill.className = "pill" + (st && st.error ? " err" : ""); pill.textContent = st && st.error ? "conexão perdida" : "desconectado"; }
+  if (!on) { pill.className = "pill" + (st && st.link_error ? " err" : ""); pill.textContent = L.lost ? `esperando a placa voltar em ${portName(L.lost)}…` : st && st.link_error ? "conexão perdida" : "desconectado"; }
   else if (st.silent) { pill.className = "pill wait"; pill.textContent = `${portName(st.port)}: sem dados da placa`; }
   else { pill.className = "pill ok"; pill.textContent = `conectado ${st.port === "STLINK" ? "pelo" : "em"} ${portName(st.port)}`; }
 
   let msg = "";
-  if (st && st.error) msg += msgBox("err", esc(st.error));
+  if (L.lost) msg += msgBox("warn", `<b>Perdi o contato com a placa</b> (cabo USB solto ou placa sem energia). ` +
+      `Ligue o cabo de novo: o painel reconecta sozinho em ${esc(portName(L.lost))}, com a placa desarmada.`, st && st.link_error);
+  else if (st && st.link_error) msg += msgBox("err", esc(st.link_error));
   if (on && st.legacy) msg += msgBox("warn", "<b>A placa está com um firmware antigo,</b> que não tem o painel. Grave de novo no passo 3 e reconecte.");
   else if (on && st.silent && !st.info) msg += msgBox("warn", "Nenhum dado chegando. " + (st.port === "STLINK"
       ? "O ST-LINK está falando com a placa, mas o programa não responde: ele pode estar travado ou com um cálculo maior que o período."
@@ -151,9 +210,14 @@ async function applyParam(i) {
 /* ------------------------------------------------ armar / desarmar */
 function renderArm() {
   const t = L.st.tele, bar = $("#armBar");
-  if (!t || t.out === null || t.out === undefined) { bar.innerHTML = ""; bar.className = "armbar"; return; }  /* firmware antigo */
+  if (!t || t.out === null || t.out === undefined) { bar.innerHTML = ""; bar.className = "armbar"; bar.dataset.key = ""; return; }  /* firmware antigo */
   let cls, state, why, btn;
-  if (t.stopped) {
+  if (L.st.silent) {                             /* nada de "ARMADA" com dados velhos */
+    cls = "off"; state = "? Sem resposta";
+    why = `Último estado recebido: ${t.stopped ? "parada por falha" : t.out ? "ARMADA" : "desarmada"}. ` +
+      "Armada pelo painel, a placa se desarma sozinha depois de 1 s sem ele.";
+    btn = t.out ? `<button class="big danger" data-act="disarm">Desarmar</button>` : "";
+  } else if (t.stopped) {
     cls = "fault"; state = "✖ PARADA POR FALHA"; why = "Saídas desligadas até reiniciar a placa.";
     btn = `<button class="big" data-act="reboot">Reiniciar placa</button>`;
   } else if (t.out) {
@@ -478,7 +542,8 @@ function exportCsv() {
 }
 
 function bindLive() {
-  $("#btnPorts").onclick = refreshPorts;
+  $("#btnPorts").onclick = searchPorts;
+  $("#portSel").addEventListener("change", () => { L.portPick = $("#portSel").value; L.lost = null; renderLive(); });
   $("#btnConnect").onclick = toggleConnect;
   $("#armBar").addEventListener("click", e => { const a = e.target.dataset.act; if (a) armAction(a); });
   $("#liveStats").addEventListener("click", e => { if (e.target.id === "btnResetMax") api("reset_max").then(() => toast("Máximos zerados")); });

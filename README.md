@@ -44,7 +44,8 @@ janela com três passos:
    captura mesmo sem ele e avisa). O nível do gatilho vai sozinho para o meio do sinal
    escolhido até você digitar um, e a tela diz se ele está fora do sinal; a tela mostra o gráfico, média,
    mínimo, máximo, pico a pico e RMS, e exporta CSV. Ao gravar outro programa, a captura
-   anterior é descartada (nunca sai com os nomes novos). Entrada que recebe a saída de outro
+   anterior é descartada (nunca sai com os nomes novos). Se o cabo USB soltar, o painel avisa e
+   reconecta sozinho quando a placa voltar, sempre desarmada. Entrada que recebe a saída de outro
    bloco não aparece: veja a saída de origem (num laço, a entrada está um passo atrás). A porta "Simulador" testa a
    tela sem placa (imita os sinais do projeto aberto).
    **Parâmetros ao vivo**: muda valores com a placa rodando, sem recompilar
