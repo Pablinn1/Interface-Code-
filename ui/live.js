@@ -7,7 +7,7 @@ const DECIMS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
 const L = {
   st: null, polling: false, running: false, armedAt: 0, scope: null, seq: 0,
-  hidden: {}, hoverX: null, lastWinKey: "", hist: [], levelAuto: true,
+  hidden: {}, hoverX: null, lastWinKey: "", progKey: "", hist: [], levelAuto: true,
 };
 
 function fmtT(s) {
@@ -69,6 +69,8 @@ function startPolling() {
       L.st = r;
       noteTele(r.tele);
       if (r.scope_seq !== L.seq) await fetchScope();
+      /* captura pedida que se perdeu (byte perdido na serial, placa reiniciada): pede de novo */
+      else if (L.running && !r.armed && L.st === r && Date.now() - L.armedAt > 1500) await armScope();
       autoForce();
       renderLive();
     }
@@ -204,15 +206,21 @@ function renderScopeControls() {
   const key = `${info.model}|${info.ts}|${info.n}|${names.join(",")}`;
   if (key === L.lastWinKey) return;          /* so recria quando muda a placa/firmware */
   L.lastWinKey = key;
-  const curWin = $("#scWin").value;
+  /* outro programa na placa: janela e nivel voltam ao padrao; o gatilho segue o sinal pelo nome */
+  const changed = key !== L.progKey;
+  L.progKey = key;
+  if (changed) { L.hist = []; L.levelAuto = true; }
+  const curWin = changed ? "" : $("#scWin").value;
   $("#scWin").innerHTML = DECIMS.map(d =>
     `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(d * info.ts)})</option>`).join("");
   const def = DECIMS.find(d => info.n * d * info.ts >= 0.04) || 1;   /* ~40 ms: alguns ciclos de 50/60 Hz */
   $("#scWin").value = DECIMS.includes(+curWin) ? curWin : def;
-  const curTrig = $("#scTrig").value;
+  const opt = $("#scTrig").selectedOptions[0];
+  const curTrig = !opt ? "" : opt.value === "-1" ? "-1" : String(names.indexOf(opt.textContent));
   $("#scTrig").innerHTML = `<option value="-1">Livre (sem gatilho)</option>` +
     names.map((n, k) => `<option value="${k}">${esc(n)}</option>`).join("");
-  $("#scTrig").value = curTrig !== "" && +curTrig < names.length ? curTrig : (names.length ? "0" : "-1");
+  const keepTrig = curTrig !== "" && (curTrig !== "-1" || opt.value === "-1");
+  $("#scTrig").value = keepTrig ? curTrig : (names.length ? "0" : "-1");
   $("#scLegend").innerHTML = names.map((n, k) =>
     `<label><input type="checkbox" data-ch="${k}"${L.hidden[n] ? "" : " checked"}><span class="sw" style="background:${SERIES[k % 8]}"></span>${esc(n)}</label>`).join("");
   drawScope();
@@ -223,10 +231,11 @@ function renderScopeState() {
   $("#scRun").textContent = L.running ? "■ Parar" : "▶ Iniciar";
   $("#scRun").className = L.running ? "" : "primary";
   $("#scForce").disabled = !L.st.armed;
-  $("#scCsv").disabled = !L.scope;
+  /* esperando uma captura: o grafico ainda e o da anterior, e exporta-la agora enganaria */
+  $("#scCsv").disabled = !L.scope || (L.running && L.st.armed && $("#scMode").value === "unico");
   if (L.st.armed) { el.className = "pill wait"; el.textContent = +$("#scTrig").value >= 0 ? "aguardando disparo…" + waitReason() : "capturando…"; }
   else if (L.running) { el.className = "pill ok"; el.textContent = "recebendo"; }
-  else { el.className = "pill"; el.textContent = L.scope ? "parado" : ""; }
+  else { el.className = "pill"; el.textContent = L.scope ? `parado · captura das ${scopeTime().toLocaleTimeString("pt-BR")}` : ""; }
   if (L.scope && L.scopeForced) {
     el.className = "pill wait";
     el.textContent += (el.textContent ? " · " : "") + "última captura sem gatilho (forçada)";
@@ -274,6 +283,7 @@ function waitReason() {                     /* por que o gatilho ainda nao dispa
 
 /* ------------------------------------------------------- osciloscopio */
 async function armScope() {
+  L.armedAt = Date.now();
   if (L.levelAuto && +$("#scTrig").value >= 0) levelToMiddle(+$("#scTrig").value);
   const info = L.st.info, trig = +$("#scTrig").value, level = parseNum($("#scLevel").value);
   if (trig >= 0 && !isFinite(level)) { badNum($("#scLevel").value); stopScope(); return; }
@@ -308,8 +318,14 @@ function autoForce() {
 
 async function fetchScope() {
   const d = await api("scope_data");
-  L.seq = L.st.scope_seq;
-  if (d.error || !d.seq) return;
+  if (d.error) return;                          /* tenta de novo na proxima leitura */
+  L.seq = d.seq || L.st.scope_seq;
+  if (!d.seq) {                                 /* a placa recebeu outro programa */
+    if (L.scope) toast("A placa recebeu outro programa: a captura anterior foi descartada.");
+    L.scope = null; L.running = false; L.hist = []; L.st.armed = false;
+    drawScope();
+    return;
+  }
   L.scope = d;
   L.scopeAt = Date.now();
   L.scopeForced = L.forced && d.pre > 0;        /* t = 0 nao e um cruzamento do gatilho */
@@ -444,15 +460,19 @@ function drawScope() {
   } else $("#scTip").style.display = "none";
 }
 
+const scopeTime = () => new Date(L.scope.at * 1000);
+
 function exportCsv() {
   const d = L.scope; if (!d) return;
-  const names = chNames().slice(0, d.ch);
+  const names = d.names;                        /* os da hora da captura, nao os da placa agora */
   let out = "t_s;" + names.join(";") + "\r\n";
   for (let i = 0; i < d.n; i++)
     out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => Number.isFinite(d.data[k][i]) ? d.data[k][i].toPrecision(7) : "")].join(";").replace(/\./g, ",") + "\r\n";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([out], { type: "text/csv" }));
-  a.download = `captura_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
+  /* nome = hora (local) da captura: exportar duas vezes a mesma fica evidente */
+  const t = scopeTime(), p2 = n => String(n).padStart(2, "0");
+  a.download = `captura_${[t.getFullYear(), p2(t.getMonth() + 1), p2(t.getDate()), p2(t.getHours()), p2(t.getMinutes()), p2(t.getSeconds())].join("-")}.csv`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

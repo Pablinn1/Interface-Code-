@@ -14,6 +14,7 @@ from collections import deque
 SIM_PORT = "SIMULADOR"
 SWD_PORT = "STLINK"          # painel pelo cabo de gravacao (swd_link.py)
 BAUD = 115200
+SCOPE_END = b"\n#END\n"     # fecha cada captura: se nao vier, algum byte se perdeu
 
 
 def list_ports() -> list[dict]:
@@ -63,6 +64,7 @@ class SerialLink:
         self.error = None
         self.legacy = False
         self.params = None        # [{name, value}] vindos de #PARAM
+        self.asked_at = 0.0
         self.swd = None           # placa e ferramentas da conexao pelo ST-LINK
 
     # ------------------------------------------------------------ conexao
@@ -126,6 +128,21 @@ class SerialLink:
         with self.lock:
             ser.write((cmd + "\n").encode("ascii"))
 
+    def drop_scope(self):
+        """A placa recebeu outro programa: a captura guardada (ou pedida) nao vale mais. Sem
+        isto, os dados antigos apareceriam com os nomes dos sinais novos, na tela e no CSV."""
+        self.scope, self.armed = None, False
+        self.scope_seq += 1
+
+    def _ask_info(self):
+        """Pede a identificacao de novo quando os dados nao combinam com a que temos."""
+        if time.time() - self.asked_at > 1.0:
+            self.asked_at = time.time()
+            try:
+                self.send("I")
+            except Exception:
+                pass
+
     # ------------------------------------------------------------ leitura
     def _reader(self, ser):
         pending = b""
@@ -165,21 +182,27 @@ class SerialLink:
             self.log.append("captura com cabecalho invalido")
             return
         raw = self._read_exact(ser, n * ch * 4)
-        if len(raw) != n * ch * 4:
-            self.log.append("captura incompleta (dados perdidos na serial)")
+        ok = len(raw) == n * ch * 4 and self._read_exact(ser, len(SCOPE_END)) == SCOPE_END
+        info = self.info
+        if not ok or not info or (n, ch) != (info["n"], info["ch"]):
+            # byte perdido, placa reiniciada no meio do envio ou outro programa na placa
+            self.log.append("captura descartada: chegou incompleta ou nao e deste programa")
             self.armed = False
+            self._ask_info()
             return
         vals = struct.unpack(f"<{n * ch}f", raw)
         data = [[vals[i * ch + k] for i in range(n)] for k in range(ch)]
+        # os nomes vao junto com os dados: quem exporta nao depende do que a placa roda depois
+        self.scope = dict(seq=self.scope_seq + 1, n=n, ch=ch, dt=dt, pre=pre, data=data,
+                          names=info["names"][:ch], model=info["model"], at=time.time())
         self.scope_seq += 1
-        self.scope = dict(seq=self.scope_seq, n=n, ch=ch, dt=dt, pre=pre, data=data,
-                          at=time.time())
         self.armed = False
 
     def _line(self, line: str):
         f = line.split("|")
         if f[0] == "#T" and len(f) >= 8:
             try:
+                last = self.tele
                 self.tele = dict(count=int(f[1]), calc=float(f[2]), calc_max=float(f[3]),
                                  occ=float(f[4]), overruns=int(f[5]), stopped=f[6] == "1",
                                  values=_floats(f[7]) if f[7] else [],
@@ -189,12 +212,23 @@ class SerialLink:
                 self.tele_at = time.time()
                 if not self.tele["stopped"]:
                     self.stop_reason = None
+                # reiniciou (talvez com outro programa) ou mandou outra quantidade de sinais
+                if (last and self.tele["count"] < last["count"]) or (
+                        self.info and len(self.tele["values"]) != min(len(self.info["names"]), 16)):
+                    self._ask_info()
             except ValueError:
                 pass
         elif f[0] == "#INFO" and len(f) >= 8:
             names = f[7].split(",") if f[7] else []
-            self.info = dict(model=f[1], board=f[2], ts=float(f[3]), n=int(f[4]),
-                             ch=int(f[5]), nu=int(f[6]), names=names)
+            try:
+                info = dict(model=f[1], board=f[2], ts=float(f[3]), n=int(f[4]),
+                            ch=int(f[5]), nu=int(f[6]), names=names)
+            except ValueError:
+                return self._ask_info()
+            if self.info is not None and info != self.info:      # gravaram outro programa
+                self.drop_scope()
+                self.tele = self.params = None
+            self.info = info
         elif f[0] == "#PARAM" and len(f) >= 4:
             names = f[2].split(",") if f[2] else []
             try:

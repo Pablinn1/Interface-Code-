@@ -170,6 +170,8 @@ def run_job(job: Job, proj: dict, pdir: Path):
                 LINK.disconnect()
             try:
                 toolchain.flash(b, res["elf"], settings)
+                if LINK.port not in (None, SIM_PORT):
+                    LINK.drop_scope()       # mesmo projeto recompilado: a captura e do codigo anterior
             finally:
                 if panel_swd:
                     try:
