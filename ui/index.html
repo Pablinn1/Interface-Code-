@@ -75,7 +75,7 @@
       <div id="wiring">
         <div class="row">
           <label class="field"><span>Placa</span><select id="boardSel"></select></label>
-          <label class="field"><span>Período da tarefa (µs)</span><input id="tsInput" type="number" step="any" min="1"></label>
+          <label class="field"><span>Período da tarefa (µs)</span><input id="tsInput" type="text" inputmode="decimal" autocomplete="off"></label>
           <div class="field info" id="tsInfo"></div>
         </div>
         <div id="boardNote"></div>
@@ -139,7 +139,7 @@
         <div class="scope-ctrl">
           <label class="field"><span>Janela de tempo</span><select id="scWin"></select></label>
           <label class="field"><span>Gatilho</span><select id="scTrig"></select></label>
-          <label class="field"><span>Nível</span><input id="scLevel" type="number" step="any" value="1"></label>
+          <label class="field"><span>Nível</span><input id="scLevel" type="text" inputmode="decimal" autocomplete="off" value="1"></label>
           <label class="field"><span>Borda</span><select id="scEdge"><option value="subida">Subida ↗</option><option value="descida">Descida ↘</option></select></label>
           <label class="field"><span>Modo</span><select id="scMode"><option value="cont">Contínuo</option><option value="unico">Uma captura</option></select></label>
           <button class="primary" id="scRun">▶ Iniciar</button>

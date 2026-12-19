@@ -16,6 +16,14 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function fmt(x) { return (+(+x).toPrecision(4)).toLocaleString("pt-BR"); }
+/* Campos de numero sao texto: com o Windows em ingles, <input type="number"> engole a virgula
+   (0,5 virava 05 = 5). Aceita virgula ou ponto; qualquer outra coisa da NaN. */
+function parseNum(t) {
+  const s = String(t ?? "").trim().replace("\u2212", "-");
+  return /^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i.test(s) ? Number(s.replace(",", ".")) : NaN;
+}
+function numText(v) { return v === "" || v === null || v === undefined ? "" : String(v).replace(".", ","); }
+function badNum(t) { toast(`"${String(t).trim()}" não é um número. Use, por exemplo, 0,5 ou 0.5.`); }
 function msgBox(kind, html, details) {
   return `<div class="msg ${kind}">${html}` +
     (details ? `<details><summary>Detalhes técnicos</summary><pre>${esc(details)}</pre></details>` : "") + "</div>";
@@ -195,7 +203,7 @@ function renderBlockDetail() {
     h += `<div style="margin-top:12px"><b>Parâmetros do bloco</b><table class="params">` + b.params.map((p, k) => {
       if (p.value) return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td>= ${esc(p.value.join(", "))}</td></tr>`;
       const v = b.paramVals[p.expr] ?? "";
-      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="valor (ex.: 1e-3 ou [1 2 3])"></td>` +
+      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="valor (ex.: 0,01 ou [1 2 3])"></td>` +
         `<td class="hint">vem do workspace do PLECS: informe o número</td></tr>`;
     }).join("") + "</table></div>";
   }
@@ -411,8 +419,9 @@ function bind() {
     }
   };
   $("#tsInput").onchange = e => {
-    const v = parseFloat(e.target.value);
-    S.ts = v > 0 ? v * 1e-6 : null;
+    const t = e.target.value.trim(), v = parseNum(t);
+    if (t !== "" && !(v > 0)) { badNum(t); renderWiring(); return; }      /* volta o valor anterior */
+    S.ts = t === "" ? null : v * 1e-6;
     markDirty(); renderWiring(); scheduleValidate();
   };
   $("#optFloat").onchange = e => { S.opts.float = e.target.checked; markDirty(); };

@@ -171,15 +171,29 @@ def numeric_param(raw: str) -> list[float] | None:
         return None
 
 
+def user_param(text: str) -> list[float] | None:
+    """Valor digitado: '0,01' ou '0.01' (decimal), '1 2 3' ou '[1, 2, 3]' (vetor). None = invalido."""
+    t = text.strip()
+    if "," in t and not t.startswith("["):
+        # fora de colchetes a virgula e decimal; '0,01' nao pode virar o vetor [0, 1]
+        if not re.fullmatch(r"[+-]?\d*,\d+(?:[eE][+-]?\d+)?", t):
+            return None
+        t = t.replace(",", ".")
+    elif re.search(r"\d,\d", t) and re.search(r"\d\s*[;\s]\s*[+-]?\d", t):
+        return None            # '[0,5 1,5]': a virgula separa ou e decimal? recusa em vez de adivinhar
+    return numeric_param(t)
+
+
 def _eval_params(cs: CScript, user: dict, who: str) -> list[list[float]]:
     out = []
     for raw in param_exprs(cs):
         if raw in user and user[raw] not in (None, ""):
             v = user[raw]
-            vals = numeric_param(v) if isinstance(v, str) else \
+            vals = user_param(v) if isinstance(v, str) else \
                 [float(x) for x in (v if isinstance(v, list) else [v])]
             if vals is None:
-                raise ConfigError(f"{who}: o valor do parametro '{raw}' nao e numerico: {v}")
+                raise ConfigError(f"{who}: o valor do parametro '{raw}' nao e valido: {v}. "
+                                  "Use 0,01 ou 0.01 para um numero e [0.5 1.5] para um vetor.")
             out.append(vals)
             continue
         vals = numeric_param(raw)

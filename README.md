@@ -40,7 +40,8 @@ janela com três passos:
 4. **Painel ao vivo** – conecta na porta COM do ST-LINK e mostra tempo de cálculo,
    ocupação, estouros e os valores dos sinais. Tem um **osciloscópio**: a placa
    grava até 500 amostras dos sinais dos blocos (até 8 sinais), com gatilho,
-   pré-disparo e janela de 50 µs·500 até 50 s; a tela mostra o gráfico, média,
+   pré-disparo e janela de 50 µs·500 até 50 s (*Uma captura* espera o gatilho; *Contínuo*
+   captura mesmo sem ele e avisa); a tela mostra o gráfico, média,
    mínimo, máximo, pico a pico e RMS, e exporta CSV. Entrada que recebe a saída de outro
    bloco não aparece: veja a saída de origem (num laço, a entrada está um passo atrás). A porta "Simulador" testa a
    tela sem placa (imita os sinais do projeto aberto).
@@ -48,7 +49,8 @@ janela com três passos:
    (ex.: Vref, Kp). Valem os `Parameters` dos C-Scripts e, no Coder, os
    parâmetros que não foram embutidos no código (no PLECS, deixe o parâmetro
    ajustável / sem *inline*; ex.: o valor de um bloco Constant). O valor fica na
-   RAM: ao resetar a placa volta o valor gravado. Parâmetro que o código só usa na
+   RAM: ao resetar a placa volta o valor gravado. Os campos de número aceitam vírgula ou
+   ponto (`0,5` ou `0.5`); texto que não é número é recusado. Parâmetro que o código só usa na
    partida (Start do C-Script, `initialize` do Coder) não muda ao vivo.
 
 ### Como gerar o código do PLECS Coder
@@ -72,6 +74,10 @@ transferência. Conferido com um buck médio de 12 V para 5 V:
   período. Na conta do buck da Bancada 3 (Ts 50 µs), comparada com a simulação de passo variável
   do PLECS, o erro nos degraus foi de 110 a 190 mV com *First-order* e menos de 0,1 mV com
   *Zero-order*.
+- **Medido na placa** (Nucleo): PI em C-Script e essa planta, juntos, contra a simulação de passo
+  variável do PLECS, amostra por amostra. Maior diferença em `vo`: 0,003 mV nos degraus de
+  referência e de carga, 0,006 mV na saturação com anti-windup e 0,07 mV sem ele (3 capturas de
+  341 amostras). É a precisão do float de 32 bits.
 - Controle em um bloco e planta em outro formam um laço: o primeiro da lista usa o valor do passo
   anterior do segundo. Para a simulação do PLECS ficar igual à placa, ponha um *Delay* de 1 passo
   na medida que vai para o controle.

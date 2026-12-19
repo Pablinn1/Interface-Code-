@@ -129,9 +129,9 @@ function srcSelect(key, cfg) {
   return h + "</select>";
 }
 
-function numField(dir, key, k, label, val, ph = "", step = "any") {
-  return `<label class="field"><span>${label}</span><input type="number" step="${step}" data-dir="${dir}" ` +
-    `data-sig="${esc(key)}" data-k="${k}" value="${val === "" || val === undefined ? "" : val}" placeholder="${ph}"></label>`;
+function numField(dir, key, k, label, val, ph = "") {
+  return `<label class="field"><span>${label}</span><input type="text" inputmode="decimal" autocomplete="off" data-num="1" data-dir="${dir}" ` +
+    `data-sig="${esc(key)}" data-k="${k}" value="${esc(numText(val))}" placeholder="${esc(numText(ph))}"></label>`;
 }
 
 function inOpts(key, c) {
@@ -163,7 +163,7 @@ function outOpts(key, c, used) {
       `entre as duas. MOSFET: em geral 0,2–1 µs; IGBT: 1–3 µs (máx. ${fmt(S.board.dead_max_us)} µs). ` +
       `Armada com duty 0, a de baixo fica ligada; desarmada, as duas desligadas.</span>` : "";
     return compHtml + numField("out", key, "lo", "Valor p/ 0 %", c.lo, 0) + numField("out", key, "hi", "Valor p/ 100 %", c.hi, dhi) +
-      numField("out", key, "freq", "Frequência (Hz)", c.freq, 20000, "1") +
+      numField("out", key, "freq", "Frequência (Hz)", c.freq, 20000) +
       `<label class="field"><span>Portadora</span><select data-dir="out" data-sig="${esc(key)}" data-k="portadora">` +
       [["", `Padrão (${dport})`], ["triangular", "Triangular"], ["dente", "Dente de serra"]].map(([v, l]) =>
         `<option value="${v}"${c.portadora === v ? " selected" : ""}>${l}</option>`).join("") + "</select></label>" +
@@ -270,8 +270,8 @@ function renderWiring() {
   if (!ok) return;
   $("#boardSel").value = S.board.id;
   const tsDef = defaultTs();
-  $("#tsInput").placeholder = tsDef ? String(+(tsDef * 1e6).toPrecision(6)) : "obrigatório";
-  $("#tsInput").value = S.ts ? +(S.ts * 1e6).toPrecision(6) : "";
+  $("#tsInput").placeholder = tsDef ? numText(+(tsDef * 1e6).toPrecision(6)) : "obrigatório";
+  $("#tsInput").value = S.ts ? numText(+(S.ts * 1e6).toPrecision(6)) : "";
   const ts = S.ts || tsDef;
   $("#tsInfo").innerHTML = ts ? `= ${fmt(1 / ts / 1e3)} kHz${S.ts ? "" : " (do bloco)"}` : "";
   renderIoTable("in");
@@ -295,7 +295,10 @@ function onWiringChange(e) {
   if (!dir || !key) return;
   const cfg = (dir === "in" ? S.inCfg : S.outCfg)[key];
   let v = el.type === "checkbox" ? el.checked : el.value;
-  if (el.type === "number") v = el.value === "" ? "" : Number(el.value);
+  if (el.dataset.num) {
+    v = el.value.trim() === "" ? "" : parseNum(el.value);
+    if (Number.isNaN(v)) { badNum(el.value); renderWiring(); return; }     /* volta o valor anterior */
+  }
   cfg[k] = v;
   if (k === "funcao" && v !== "nao" && v !== "bloco" && cfg.pino && !pinsFor(dir, v).some(p => p.pin === cfg.pino)) cfg.pino = "";
   if (dir === "out" && cfg.funcao === "pwm_complementar") {

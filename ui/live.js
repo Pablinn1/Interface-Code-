@@ -123,7 +123,7 @@ function renderParams() {
     tb.dataset.key = key;
     tb.innerHTML = "<tr><th>Parâmetro</th><th>Valor na placa</th><th>Novo valor</th><th></th></tr>" +
       ps.map((p, i) => `<tr><td><code>${esc(p.name)}</code></td><td class="pv" data-i="${i}"></td>` +
-        `<td><input type="number" step="any" class="pin" data-i="${i}" style="width:120px"></td>` +
+        `<td><input type="text" inputmode="decimal" autocomplete="off" class="pin" data-i="${i}" style="width:120px"></td>` +
         `<td><button class="pset" data-i="${i}">Aplicar</button></td></tr>`).join("");
   }
   ps.forEach((p, i) => {
@@ -134,8 +134,10 @@ function renderParams() {
 
 async function applyParam(i) {
   const inp = $("#paramTable").querySelector(`.pin[data-i="${i}"]`);
-  if (!inp || inp.value === "" || !isFinite(Number(inp.value))) { toast("Digite um número."); return; }
-  const v = Number(inp.value);
+  if (!inp) return;
+  if (inp.value.trim() === "") { toast("Digite um número."); return; }
+  const v = parseNum(inp.value);
+  if (!isFinite(v)) { badNum(inp.value); return; }
   const r = await api("param", { index: i, value: v });
   if (r.error) { toast(r.error.message); return; }
   inp.value = "";
@@ -223,13 +225,18 @@ function renderScopeState() {
   if (L.st.armed) { el.className = "pill wait"; el.textContent = +$("#scTrig").value >= 0 ? "aguardando disparo…" : "capturando…"; }
   else if (L.running) { el.className = "pill ok"; el.textContent = "recebendo"; }
   else { el.className = "pill"; el.textContent = L.scope ? "parado" : ""; }
+  if (L.scope && L.scopeForced) {
+    el.className = "pill wait";
+    el.textContent += (el.textContent ? " · " : "") + "última captura sem gatilho (forçada)";
+  }
 }
 
 /* ------------------------------------------------------- osciloscopio */
 async function armScope() {
-  const info = L.st.info, trig = +$("#scTrig").value;
+  const info = L.st.info, trig = +$("#scTrig").value, level = parseNum($("#scLevel").value);
+  if (trig >= 0 && !isFinite(level)) { badNum($("#scLevel").value); stopScope(); return; }
   const r = await api("scope_arm", {
-    decim: +$("#scWin").value, trig_ch: trig, level: parseFloat($("#scLevel").value) || 0,
+    decim: +$("#scWin").value, trig_ch: trig, level: isFinite(level) ? level : 0,
     edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
   });
   if (r.error) { toast(r.error.message); L.running = false; return; }
@@ -245,14 +252,16 @@ function stopScope(silent) {
   if (!silent) renderLive();
 }
 
-/* modo automatico: sem disparo por muito tempo, forca (como um osciloscopio em AUTO) */
+/* Continuo = automatico: sem disparo por muito tempo, forca (como um osciloscopio em AUTO).
+   Uma captura = espera o gatilho o tempo que for (o botao Forcar disparo continua valendo). */
 function autoForce() {
   if (!L.running || !L.st.armed) return;
   const winS = +$("#scWin").value * L.st.info.n * L.st.info.ts;
   const age = Date.now() - L.armedAt, tForce = Math.max(1500, 3000 * winS + 1200);
-  if (+$("#scTrig").value >= 0 && !L.forced && age > tForce) { api("scope_force"); L.forced = true; }
+  const waits = $("#scMode").value === "unico" && +$("#scTrig").value >= 0 && !L.forced;
+  if (+$("#scTrig").value >= 0 && !L.forced && !waits && age > tForce) { api("scope_force"); L.forced = true; }
   /* captura perdida na serial (ou comando nao chegou): arma de novo */
-  if (age > tForce + 1000 * winS + 4000) armScope();
+  if (age > tForce + 1000 * winS + (waits ? 30000 : 4000)) armScope();
 }
 
 async function fetchScope() {
@@ -260,6 +269,7 @@ async function fetchScope() {
   L.seq = L.st.scope_seq;
   if (d.error || !d.seq) return;
   L.scope = d;
+  L.scopeForced = L.forced && d.pre > 0;        /* t = 0 nao e um cruzamento do gatilho */
   drawScope();
   if (L.running && $("#scMode").value === "cont") await armScope();
   else L.running = false;
@@ -344,7 +354,7 @@ function drawScope() {
     c.setLineDash([4, 4]); c.strokeStyle = "#8a94a1";
     const x = Math.round(g.x(0)) + 0.5;
     c.beginPath(); c.moveTo(x, g.pad.t); c.lineTo(x, g.H - g.pad.b); c.stroke();
-    const lv = parseFloat($("#scLevel").value);
+    const lv = parseNum($("#scLevel").value);
     if (trig >= 0 && isFinite(lv) && lv > g.lo && lv < g.hi) {
       const y = Math.round(g.y(lv)) + 0.5;
       c.beginPath(); c.moveTo(g.pad.l, y); c.lineTo(g.W - g.pad.r, y); c.stroke();
@@ -413,7 +423,7 @@ function bindLive() {
     if (L.running) { stopScope(); return; }
     L.running = true; await armScope(); renderLive();
   };
-  $("#scForce").onclick = () => api("scope_force");
+  $("#scForce").onclick = () => { L.forced = true; api("scope_force"); };
   $("#scCsv").onclick = exportCsv;
   $("#paramTable").addEventListener("click", e => { if (e.target.classList.contains("pset")) applyParam(+e.target.dataset.i); });
   $("#paramTable").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("pin")) applyParam(+e.target.dataset.i); });
