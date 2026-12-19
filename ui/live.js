@@ -7,7 +7,7 @@ const DECIMS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
 const L = {
   st: null, polling: false, running: false, armedAt: 0, scope: null, seq: 0,
-  hidden: {}, hoverX: null, lastWinKey: "",
+  hidden: {}, hoverX: null, lastWinKey: "", hist: [], levelAuto: true,
 };
 
 function fmtT(s) {
@@ -53,7 +53,7 @@ async function toggleConnect() {
       ? { project: buildProject(), project_path: S.projectPath } : {};
     const r = await api("connect", { port, ...sim });
     if (r.error) { L.st = null; $("#liveMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); renderLive(); return; }
-    L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = "";
+    L.st = r; L.scope = null; L.seq = 0; L.lastWinKey = ""; L.hist = []; L.levelAuto = true;
   }
   renderLive();
   startPolling();
@@ -67,6 +67,7 @@ function startPolling() {
     const r = await api("live");
     if (!r.error) {
       L.st = r;
+      noteTele(r.tele);
       if (r.scope_seq !== L.seq) await fetchScope();
       autoForce();
       renderLive();
@@ -141,6 +142,7 @@ async function applyParam(i) {
   const r = await api("param", { index: i, value: v });
   if (r.error) { toast(r.error.message); return; }
   inp.value = "";
+  L.hist = []; L.scopeAt = 0;                /* os sinais vao mudar: a faixa antiga nao vale mais */
   toast(`${L.st.params[i].name} = ${fmtV(v)} enviado à placa`);
 }
 
@@ -222,7 +224,7 @@ function renderScopeState() {
   $("#scRun").className = L.running ? "" : "primary";
   $("#scForce").disabled = !L.st.armed;
   $("#scCsv").disabled = !L.scope;
-  if (L.st.armed) { el.className = "pill wait"; el.textContent = +$("#scTrig").value >= 0 ? "aguardando disparo…" : "capturando…"; }
+  if (L.st.armed) { el.className = "pill wait"; el.textContent = +$("#scTrig").value >= 0 ? "aguardando disparo…" + waitReason() : "capturando…"; }
   else if (L.running) { el.className = "pill ok"; el.textContent = "recebendo"; }
   else { el.className = "pill"; el.textContent = L.scope ? "parado" : ""; }
   if (L.scope && L.scopeForced) {
@@ -231,8 +233,48 @@ function renderScopeState() {
   }
 }
 
+/* ---- nivel do gatilho: acompanha o sinal escolhido ate o usuario digitar um */
+function noteTele(t) {                      /* ultimos ~10 s de telemetria, para saber a faixa dos sinais */
+  if (!t) return;
+  if (t.out !== L.histOut) { L.hist = []; L.histOut = t.out; }       /* armou ou desarmou: os sinais mudam */
+  if (t.count === L.histCount) return;
+  L.histCount = t.count;
+  L.hist.push(t.values);
+  if (L.hist.length > 40) L.hist.shift();
+}
+function sigRange(k) {
+  let mn = Infinity, mx = -Infinity;
+  const see = v => { if (Number.isFinite(v)) { mn = Math.min(mn, v); mx = Math.max(mx, v); } };
+  for (const v of L.hist) see(v[k]);
+  if (L.scope && L.scope.data[k] && Date.now() - L.scopeAt < 15000) L.scope.data[k].forEach(see);
+  return mn <= mx ? { mn, mx } : null;
+}
+function levelToMiddle(k) {                 /* false = sinal parado ou ainda sem medidas */
+  const r = sigRange(k);
+  if (!r || !(r.mx > r.mn)) return false;
+  const lv = parseNum($("#scLevel").value), w = r.mx - r.mn;
+  if (!(lv > r.mn + 0.2 * w && lv < r.mx - 0.2 * w))                  /* ja esta no meio: nao fica mexendo */
+    $("#scLevel").value = numText(+((r.mn + r.mx) / 2).toPrecision(3));
+  return true;
+}
+function onTrigChange() {
+  const k = +$("#scTrig").value, r = k >= 0 ? sigRange(k) : null, lv = parseNum($("#scLevel").value);
+  if (r && r.mx > r.mn && !(lv > r.mn && lv < r.mx)) { L.levelAuto = true; levelToMiddle(k); }
+}
+function waitReason() {                     /* por que o gatilho ainda nao disparou */
+  const k = +$("#scTrig").value;
+  if (k < 0 || L.forced || Date.now() - L.armedAt < 2000) return "";
+  const r = sigRange(k), lv = parseNum($("#scLevel").value), n = chNames()[k];
+  if (!r || !Number.isFinite(lv)) return "";
+  if (r.mx === r.mn) return ` ${n} está parado em ${fmtV(r.mn)}`;
+  const up = $("#scEdge").value === "subida";
+  if (up ? lv <= r.mn || lv > r.mx : lv < r.mn || lv >= r.mx) return ` o nível ${numText(lv)} está fora do sinal: ${n} vai de ${fmtV(r.mn)} a ${fmtV(r.mx)}`;
+  return "";
+}
+
 /* ------------------------------------------------------- osciloscopio */
 async function armScope() {
+  if (L.levelAuto && +$("#scTrig").value >= 0) levelToMiddle(+$("#scTrig").value);
   const info = L.st.info, trig = +$("#scTrig").value, level = parseNum($("#scLevel").value);
   if (trig >= 0 && !isFinite(level)) { badNum($("#scLevel").value); stopScope(); return; }
   const r = await api("scope_arm", {
@@ -269,6 +311,7 @@ async function fetchScope() {
   L.seq = L.st.scope_seq;
   if (d.error || !d.seq) return;
   L.scope = d;
+  L.scopeAt = Date.now();
   L.scopeForced = L.forced && d.pre > 0;        /* t = 0 nao e um cruzamento do gatilho */
   drawScope();
   if (L.running && $("#scMode").value === "cont") await armScope();
@@ -427,6 +470,17 @@ function bindLive() {
   $("#scCsv").onclick = exportCsv;
   $("#paramTable").addEventListener("click", e => { if (e.target.classList.contains("pset")) applyParam(+e.target.dataset.i); });
   $("#paramTable").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("pin")) applyParam(+e.target.dataset.i); });
+  $("#scLevel").addEventListener("input", () => { L.levelAuto = false; });
+  $("#scTrig").addEventListener("change", onTrigChange);               /* antes do rearme, abaixo */
+  $("#scMid").onclick = () => {
+    const k = +$("#scTrig").value;
+    if (k < 0) { toast("Escolha um sinal em Gatilho."); return; }
+    L.levelAuto = true;
+    const lv = $("#scLevel"), old = lv.value; lv.value = "";            /* sempre recalcula */
+    if (!levelToMiddle(k)) { lv.value = old; toast(`${chNames()[k]} está parado: arme a placa ou espere o sinal variar.`); return; }
+    drawScope();
+    if (L.running) armScope();
+  };
   /* mudar janela/gatilho com captura em andamento: rearma com os novos ajustes */
   for (const id of ["#scWin", "#scTrig", "#scLevel", "#scEdge"])
     $(id).addEventListener("change", () => { drawScope(); if (L.running) armScope(); });
