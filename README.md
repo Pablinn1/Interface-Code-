@@ -261,8 +261,8 @@ ADC             disparado pelo TIM2, adiantado: a leitura cai no vale (ou no pic
   duty de 1 em 1 ciclo do timer (12 ns), a leitura vira quando a borda passa pelo
   instante do ADC. Até o commit `2762e34`, que centrava a amostragem inteira, a leitura
   caía 1,37 µs depois do vale (115 ciclos), sem variar 1 ciclo em 52 mil medições
-  (~7 min). Descontado o adiantamento, do disparo à leitura são 227 ciclos: os 224 da
-  amostragem mais 3 (36 ns), o atraso esperado com a correção.
+  (~7 min). Com a correção, cai 0,036 µs depois (3 ciclos) e a leitura fica em 3,3 V até
+  com 2 % de duty (aí com ~70 mV de variação, pois há chaveamento durante a amostragem).
 - O novo duty, calculado logo após a leitura, entra no próximo pico ou vale da
   portadora (preload).
 - Um PWM só por projeto comanda a tarefa (TIM1, TIM3 ou TIM4). Sem a opção, nada
