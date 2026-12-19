@@ -85,8 +85,10 @@ transferência. Conferido com um buck médio de 12 V para 5 V:
   na medida que vai para o controle.
 
 O projeto é salvo no mesmo `.json` usado pela linha de comando. A janela é uma
-página servida só para o próprio computador (127.0.0.1, com chave de acesso);
-o programa fecha sozinho quando a janela é fechada.
+página servida só para o próprio computador (127.0.0.1, com chave de acesso).
+Pode minimizar ou cobrir a janela à vontade: o programa continua segurando a placa enquanto
+ela existir. Ao fechá-la, a placa armada pelo painel desarma em uns 5 s e o programa encerra
+em uns 25 s. Se o programa cair, uma faixa vermelha avisa na tela.
 
 ## Placas
 
@@ -241,7 +243,8 @@ os blocos do estado inicial, zera os sinais entre eles e liga as saídas.
 | Evento | O que acontece |
 |---|---|
 | botão **Desarmar** | saídas em 0; pode armar de novo |
-| painel 1 s sem responder (cabo, PC travado, programa fechado) | desarma (só quando foi armada pelo painel) |
+| painel 1 s sem responder (cabo, PC travado, programa encerrado) | desarma (só quando foi armada pelo painel) |
+| janela do Coder_Gen fechada | desarma em uns 5 s (tolera recarregar a página) |
 | botão azul da Nucleo (B1, PC13), se o pino estiver livre | desarma |
 | entrada analógica fora do `limite` | **para** até reiniciar (o painel mostra a entrada e o valor) |
 | entrada de `break` ativa, com a placa armada | o **timer** desliga o PWM do TIM1 na hora (hardware); a placa **para** até reiniciar |

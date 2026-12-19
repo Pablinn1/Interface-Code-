@@ -63,7 +63,7 @@ function startPolling() {
   if (L.polling) return;
   L.polling = true;
   const tick = async () => {
-    if (!(L.st && L.st.connected)) { L.polling = false; return; }
+    if (S.lost || !(L.st && L.st.connected)) { L.polling = false; return; }
     const r = await api("live");
     if (!r.error) {
       L.st = r;

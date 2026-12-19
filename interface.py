@@ -13,6 +13,7 @@ import json
 import math
 import os
 import secrets
+import select
 import shutil
 import subprocess
 import sys
@@ -190,8 +191,28 @@ def run_job(job: Job, proj: dict, pdir: Path):
 # ------------------------------------------------------------------ HTTP
 
 class App:
+    """Vida da janela. Ela mantem uma resposta aberta (/api/hold) enquanto existe: o navegador
+    atrasa ou congela os cronometros de uma janela escondida, mas nao fecha essa conexao."""
     token = ""
     last_ping = 0.0
+    guard = False          # com janela propria: sem ela, para de segurar a placa e encerra
+    holds = 0
+    lost_at = 0.0          # quando a ultima conexao da janela caiu
+    lock = threading.Lock()
+
+    @classmethod
+    def window_ok(cls) -> bool:
+        """Manda sinal de vida para a placa? Recarregar a pagina derruba a conexao por um instante."""
+        return not cls.guard or cls.holds > 0 or time.time() - cls.lost_at < WINDOW_GRACE
+
+    @classmethod
+    def window_gone(cls) -> bool:
+        return (cls.holds == 0 and cls.last_ping > 0
+                and time.time() - max(cls.last_ping, cls.lost_at) > EXIT_AFTER)
+
+
+WINDOW_GRACE = 4.0         # s sem janela ate a placa deixar de receber sinal de vida (e desarmar)
+EXIT_AFTER = 25.0          # s sem janela ate o programa encerrar
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -239,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json(dict(error=dict(message="pedido invalido")), 400)
         name = urlparse(self.path).path.removeprefix("/api/")
+        if name == "hold":
+            return self._hold()
         fn = getattr(self, "api_" + name, None)
         if not fn:
             return self._json(dict(error=dict(message="funcao desconhecida")), 404)
@@ -251,6 +274,29 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self._json(dict(error=dict(message=f"Erro inesperado: {e}",
                                        details=traceback.format_exc())))
+
+    def _hold(self):
+        """Fica aberta enquanto a janela existir. Fechou a janela: o soquete fecha na hora."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with App.lock:
+            App.holds += 1
+        App.last_ping = time.time()
+        try:
+            while True:
+                self.wfile.write(b".")
+                self.wfile.flush()
+                if select.select([self.connection], [], [], 2.0)[0] and not self.connection.recv(64):
+                    break
+        except OSError:
+            pass
+        finally:
+            with App.lock:
+                App.holds -= 1
+                if App.holds == 0:
+                    App.lost_at = time.time()
 
     # -- API
     def api_ping(self, req):
@@ -436,10 +482,10 @@ def open_window(url: str):
 
 
 def watchdog(server: ThreadingHTTPServer):
-    """Encerra o servidor quando a janela fica muito tempo sem dar sinal de vida."""
+    """Encerra o servidor depois que a janela e fechada (nunca no meio de uma gravacao)."""
     while True:
-        time.sleep(5)
-        if App.last_ping and time.time() - App.last_ping > 25:
+        time.sleep(2)
+        if App.window_gone() and not (JOB and JOB.state == "rodando"):
             server.shutdown()
             return
 
@@ -454,7 +500,10 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", a.porta), Handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={App.token}"
     print(f"Coder_Gen: interface em {url}", flush=True)
+    LINK.may_beat = App.window_ok
     if not a.sem_janela:
+        App.guard = True
+        App.lost_at = time.time() + 60          # tempo para o navegador abrir
         threading.Thread(target=watchdog, args=(server,), daemon=True).start()
         open_window(url)
     try:

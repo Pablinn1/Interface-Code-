@@ -48,6 +48,7 @@ class SerialLink:
         self.ser = None
         self.port = None
         self.thread = None
+        self.may_beat = lambda: True    # a interface troca: sem janela, nao segura a placa armada
         self._reset()
 
     def _reset(self):
@@ -102,6 +103,8 @@ class SerialLink:
         (cabo solto, PC travado ou programa fechado)."""
         while self.ser is ser:
             time.sleep(0.3)
+            if not self.may_beat():
+                continue
             try:
                 with self.lock:
                     ser.write(b"H\n")

@@ -146,6 +146,8 @@ table.sum td { padding: 7px 10px; border-bottom: 1px solid #eef1f4; }
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1b2a3d; color: #fff; padding: 9px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
 
+#lostBar { position: sticky; top: 0; z-index: 50; background: var(--err); color: #fff; padding: 12px 20px; }
+
 /* ---- painel ao vivo */
 .pill { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12.5px; background: #e9edf2; color: var(--muted); align-self: center; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }

@@ -45,6 +45,32 @@ async function api(name, body = {}) {
   }
 }
 
+/* ------------------------------------------------------- vida do programa
+   Uma resposta fica aberta enquanto esta janela existir; e assim que o programa sabe que ela
+   esta aberta. (Um cronometro nao serve: escondida por minutos, o navegador o atrasa para 1 vez
+   por minuto, e o programa achava que a janela tinha sido fechada.) */
+async function holdOpen() {
+  if (navigator.locks) navigator.locks.request("coder_gen", { mode: "shared" }, () => new Promise(() => {}));
+  for (let fails = 0; fails < 4;) {
+    try {
+      const r = await fetch("/api/hold", { method: "POST", headers: { "X-Token": TOKEN }, body: "{}" });
+      if (!r.ok) throw new Error(r.status);
+      fails = 0;
+      const rd = r.body.getReader();
+      while (!(await rd.read()).done);
+    } catch (e) { /* o programa fechou ou a conexao caiu: tenta de novo */ }
+    fails++;
+    await new Promise(ok => setTimeout(ok, 400));
+  }
+  programLost();
+}
+function programLost() {
+  S.lost = true;
+  $("#lostBar").style.display = "";
+  L.running = false; L.st = null;            /* nada de deixar "ARMADA" e valores velhos na tela */
+  renderLive();
+}
+
 /* ------------------------------------------------------------ navegacao */
 function go(n) {
   S.step = n;
@@ -467,7 +493,7 @@ async function init() {
   if (r.last_model) $("#modelPath").value = r.last_model;
   if (r.last_coder) $("#coderPath").value = r.last_coder;
   renderBlocks(); renderWiring(); renderRunSummary(); go(1);
-  setInterval(() => api("ping"), 5000); api("ping");
+  api("ping"); holdOpen();
 }
 
 window.addEventListener("beforeunload", e => { if (S.dirty) { e.preventDefault(); e.returnValue = ""; } });
