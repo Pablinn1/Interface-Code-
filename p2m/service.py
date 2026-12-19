@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .coder_reader import find_codegen_folder, read_coder_folder
+from .coder_reader import coder_bases, find_codegen_folder, read_coder_folder
 from .emitter import emit
 from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
                         block_specs, complementary_pairs, load_board, make_plan,
@@ -36,7 +36,8 @@ def describe_board(board_id: str) -> dict:
                 soft[p] = reserved.pop(p)
     pwm_n, brk = b.get("pwm_out_n", {}), b.get("break_in", {})
     pairs = complementary_pairs(b)
-    pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"]) | set(pwm_n) | set(brk)
+    btn = b.get("button")
+    pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"]) | set(pwm_n) | set(brk) | ({btn} - {None})
 
     def sort_key(p):
         c = conn_of.get(p)
@@ -55,6 +56,7 @@ def describe_board(board_id: str) -> dict:
             pwm_n=pairs.get(p, []),                       # pinos que podem ser o CHxN deste
             n_of=f"{n['timer']} CH{n['ch']}N" if n else None,
             brk=f"{brk[p]['timer']} BKIN" if p in brk else None,
+            button=p == btn,                              # so entrada: apertado, liga o pino ao GND
             led=p == b.get("led")))
     return dict(id=board_id, name=b["name"], mcu=b["mcu"], mhz=b["sysclk_mhz"],
                 timer_mhz=b["timer_clk_mhz"], vref=b["adc_vref"], has_dac=b.get("has_dac", False),
@@ -108,13 +110,20 @@ def describe_model(path: str | Path) -> dict:
 
 # --------------------------------------------------------------- projeto
 
-def describe_coder(path: str | Path) -> dict:
+def list_coder(path: str | Path) -> list[dict]:
+    """Subsistemas com codigo na pasta (dois do mesmo modelo saem na mesma pasta)."""
+    folder = find_codegen_folder(path)
+    subs = list(coder_bases(folder)) if folder.is_dir() else []
+    return [describe_coder(folder, s) for s in subs] or [describe_coder(folder)]
+
+
+def describe_coder(path: str | Path, sub: str | None = None, hint: str | None = None) -> dict:
     """Bloco do PLECS Coder (target Generic) para a interface."""
     folder = find_codegen_folder(path)
-    m = read_coder_folder(folder)
+    m = read_coder_folder(folder, sub, hint)
     code = {}
     for f in m.c_files + m.h_files:
-        if f.stem == m.base:
+        if f.stem == m.base or f in m.cscript_files:
             code[f.name] = f.read_text(encoding="utf-8", errors="replace")
     errors = [p for p in m.problems if not p.startswith("aviso")]
     return dict(folder=str(folder), base=m.base, name=m.base or folder.name, ts=m.ts,
@@ -156,7 +165,9 @@ def plan_summary(plan: Plan) -> dict:
                                              f"acima de {hi:g}" if hi is not None else "") if x))
         rows.append(dict(sig=a["sig"].name, pin=a["pin"], dir="in", desc=desc))
     for d in plan.din:
-        rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital"))
+        res = {1: ", pull-up interno", 2: ", pull-down interno"}.get(d["pull"], "")
+        rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital" + res +
+                         (", invertida (pino em 0 V lê 1)" if d["invert"] else "")))
     for dst, src in plan.links:
         rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
                          desc="ligação entre blocos"))
@@ -239,13 +250,16 @@ def describe_block(spec: dict, proj_dir: Path) -> dict:
                 problems=[], warnings=[], code={}, params=[], label="")
     try:
         if kind == "coder":
-            d = describe_coder(project_path(proj_dir, spec["pasta"]))
+            d = describe_coder(project_path(proj_dir, spec["pasta"]), spec.get("subsistema"),
+                               spec.get("nome"))
             base.update(name=spec.get("nome") or d["name"], inputs=d["inputs"], outputs=d["outputs"],
                         ts=d["ts"], problems=d["problems"], warnings=d["warnings"], code=d["code"],
                         label=f"{Path(d['folder']).name.removesuffix('_codegen')}/{d['base']}",
                         info=dict(base=d["base"], folder=d["folder"], files=d["files"],
                                   float_type=d["float_type"]))
             base["spec"]["pasta"] = d["folder"]
+            if d["base"]:            # a pasta pode ganhar outro subsistema depois
+                base["spec"]["subsistema"] = d["base"]
         else:
             model = project_path(proj_dir, spec["modelo"])
             m = describe_model(model)

@@ -66,29 +66,7 @@ void p2m_fault(const char *msg);
 
 /* ---- precisao: o FPU do Cortex-M4 so faz float ------------------------- */
 #if P2M_FORCE_FLOAT
-#define double float
-#define sin   sinf
-#define cos   cosf
-#define tan   tanf
-#define asin  asinf
-#define acos  acosf
-#define atan  atanf
-#define atan2 atan2f
-#define sinh  sinhf
-#define cosh  coshf
-#define tanh  tanhf
-#define exp   expf
-#define log   logf
-#define log10 log10f
-#define pow   powf
-#define sqrt  sqrtf
-#define fabs  fabsf
-#define floor floorf
-#define ceil  ceilf
-#define fmod  fmodf
-#define round roundf
-#define fmin  fminf
-#define fmax  fmaxf
+#include "p2m_float.h"
 #endif
 
 #endif /* P2M_CSCRIPT_H */

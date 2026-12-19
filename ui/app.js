@@ -6,9 +6,10 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
 const S = {
-  boards: [], board: null, blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, step: 1,
+  boards: [], board: null, blocks: [], sel: -1, pick: null, pickCoder: null, projectPath: null, dirty: false, step: 1,
   inCfg: {}, outCfg: {}, ts: null, brk: defBrk(),
   opts: { float: true, stop: true, out: "", arm: false },
+  extra: {},                                 /* campos do projeto que a tela nao edita (ex.: ferramentas) */
   valid: null, validErr: null, job: null, codeTab: null,
 };
 
@@ -177,12 +178,30 @@ async function addCoder() {
   if (!path) { $("#coderMsg").innerHTML = msgBox("err", "Informe a pasta gerada pelo PLECS Coder."); return; }
   $("#coderMsg").innerHTML = msgBox("info", "Lendo o código gerado…");
   const r = await api("coder", { path });
+  S.pickCoder = null; renderCoderPick();
   if (r.error) { $("#coderMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
-  if (S.blocks.some(b => b.kind === "coder" && b.info && b.info.base === r.base)) {
-    $("#coderMsg").innerHTML = msgBox("err", `Já existe um bloco com o código ${esc(r.base)}. Use "Ler de novo" no bloco para atualizar.`); return;
+  if (r.subs.length > 1) {                   /* varios subsistemas na mesma pasta: o usuario escolhe */
+    $("#coderMsg").innerHTML = msgBox("info", "Esta pasta tem o código de mais de um subsistema. Adicione os que vão para a placa.");
+    S.pickCoder = r; renderCoderPick(); return;
+  }
+  const base = r.subs[0].base;
+  if (hasCoder(base)) {
+    $("#coderMsg").innerHTML = msgBox("err", `Já existe um bloco com o código ${esc(base)}. Use "Ler de novo" no bloco para atualizar.`); return;
   }
   $("#coderMsg").innerHTML = "";
-  await addBlock({ tipo: "coder", pasta: r.folder });
+  await addBlock({ tipo: "coder", pasta: r.folder, subsistema: base });
+}
+const hasCoder = base => S.blocks.some(b => b.kind === "coder" && b.info && b.info.base === base);
+
+function renderCoderPick() {
+  const r = S.pickCoder;
+  $("#coderPick").innerHTML = !r ? "" : r.subs.map((c, i) => {
+    const added = hasCoder(c.base);
+    const info = `${c.inputs.length} entrada(s), ${c.outputs.length} saída(s)` + (c.ts ? `, ${fmt(c.ts * 1e6)} µs` : "");
+    return `<div class="pick"><div><b>${esc(c.base)}</b> <span class="hint">${info}</span>` +
+      (c.problems.length ? `<div class="hint" style="color:var(--err)">${esc(c.problems.join("; "))}</div>` : "") +
+      `</div><button data-pickc="${i}"${added ? " disabled" : ""}>${added ? "Adicionado" : "Adicionar"}</button></div>`;
+  }).join("");
 }
 
 const SECTION_NAMES = { Declarations: "Declarações", StartFcn: "Start", OutputFcn: "Output", UpdateFcn: "Update", TerminateFcn: "Terminate", DerivativeFcn: "Derivative" };
@@ -201,6 +220,7 @@ function renderBlocks() {
   }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo.</div>`;
   renderBlockDetail();
   renderPick();
+  renderCoderPick();
   updateSteps();
 }
 
@@ -248,8 +268,8 @@ function renameBlock(newName) {
 
 /* -------------------------------------------------------------- projeto */
 function resetAll() {
-  Object.assign(S, { blocks: [], sel: -1, pick: null, projectPath: null, dirty: false, inCfg: {}, outCfg: {}, ts: null,
-    brk: defBrk(), opts: { float: true, stop: true, out: "", arm: false }, valid: null, validErr: null, job: null });
+  Object.assign(S, { blocks: [], sel: -1, pick: null, pickCoder: null, projectPath: null, dirty: false, inCfg: {},
+    outCfg: {}, ts: null, extra: {}, brk: defBrk(), opts: { float: true, stop: true, out: "", arm: false }, valid: null, validErr: null, job: null });
   $("#modelPath").value = ""; $("#modelMsg").innerHTML = ""; $("#coderMsg").innerHTML = ""; $("#jobBox").innerHTML = "";
 }
 
@@ -382,10 +402,13 @@ function renderJob() {
       <div class="stat"><div class="k">Flash usada</div><div class="v">${fmt(r.flash / 1024)} KB <span class="hint">de ${r.flash_kb} KB</span></div><div class="bar"><div style="width:${Math.max(fp, 1)}%"></div></div></div>
       <div class="stat"><div class="k">RAM usada</div><div class="v">${fmt(r.ram / 1024)} KB <span class="hint">de ${r.ram_kb} KB</span></div><div class="bar"><div style="width:${Math.max(rp, 1)}%"></div></div></div></div>`;
     h += j.action === "gravar"
-      ? msgBox("ok", `<b>Pronto! A placa já está rodando o C-Script.</b> O LED pisca para mostrar que está vivo. ` +
-        `Veja as medidas e as formas de onda no painel ao vivo.`) +
+      ? msgBox("ok", "<b>Pronto! Gravou e a placa já ligou.</b> " + (r.summary && r.summary.auto_arm
+        ? "As saídas ligam sozinhas (opção avançada do passo 2)."
+        : "Ela parte <b>desarmada</b>, com as saídas em 0" + (r.summary && r.summary.led ? " e o LED piscando devagar" : "") +
+          ": abra o painel ao vivo e clique em <b>Armar</b>.")) +
         `<div class="row"><button class="primary" id="btnLive">Abrir o painel ao vivo →</button></div>`
       : msgBox("ok", "<b>Compilou sem erros.</b> Use “Compilar e gravar” para enviar à placa.");
+    if (r.gcc) h += `<div class="hint">Compilador: GCC ${esc(r.gcc)}</div>`;
     if (r.warnings && r.warnings.length) h += msgBox("warn", "<b>Avisos do compilador:</b>", r.warnings.join("\n"));
   } else if (j.state === "erro" && j.error) {
     h += msgBox("err", esc(j.error.message), j.error.details);
@@ -410,6 +433,10 @@ function bind() {
     const b = e.target.closest("[data-pick]"); if (!b || !S.pick) return;
     const c = S.pick.cscripts[+b.dataset.pick];
     addBlock({ tipo: "cscript", modelo: S.pick.path, cscript: c.path });
+  });
+  $("#coderPick").addEventListener("click", e => {
+    const b = e.target.closest("[data-pickc]"); if (!b || !S.pickCoder) return;
+    addBlock({ tipo: "coder", pasta: S.pickCoder.folder, subsistema: S.pickCoder.subs[+b.dataset.pickc].base });
   });
   $("#btnBrowseCoder").onclick = async () => {
     const r = await api("browse", { kind: "folder", initial: $("#coderPath").value || $("#modelPath").value });

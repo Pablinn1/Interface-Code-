@@ -6,6 +6,9 @@ Formato (PLECS 5):
              void <base>_initialize(float time); void <base>_step(void); void <base>_terminate(void);
   <base>.c : const float <base>_sampleTime = 0.0001f;
   outros .c/.h (ex.: <base>_0.c de C-Scripts internos) sao copiados e compilados juntos.
+
+Dois subsistemas do mesmo modelo saem na MESMA pasta (<modelo>_codegen): CTRL.c, CTRL_0.c,
+PLANTA.c... Cada um e um bloco, com os arquivos dele (coder_bases, _own_files).
 """
 from __future__ import annotations
 
@@ -38,13 +41,19 @@ class CoderModel:
     problems: list[str] = field(default_factory=list)
     has_params: bool = False
     params: list[CoderPort] = field(default_factory=list)   # <base>_P (ajustaveis)
+    bases: list[str] = field(default_factory=list)          # subsistemas gerados nesta pasta
+
+    @property
+    def cscript_files(self) -> list[Path]:
+        """Codigo dos C-Scripts de dentro do subsistema (<base>_0.c, <base>_1.c...)."""
+        return [c for c in self.c_files if re.fullmatch(re.escape(self.base) + r"_\d+", c.stem)]
 
     @property
     def title(self) -> str:
         return self.base or self.folder.name
 
 
-def _read(p: Path) -> str:
+def read_text(p: Path) -> str:
     raw = p.read_bytes()
     try:
         return raw.decode("utf-8")
@@ -93,7 +102,7 @@ def _library_block_names(folder: Path) -> set[str] | None:
     model = folder.with_name(folder.name[: -len("_codegen")] + ".plecs")
     if not model.is_file():
         return None
-    txt = _read(model)
+    txt = read_text(model)
     return set(re.findall(r"Type\s+Reference\s*\n(?:[^\n]*\n){0,3}?\s*Name\s+\"([^\"]*)\"", txt))
 
 
@@ -127,7 +136,28 @@ def _unconnected_blocks(code: str, library: set[str] | None) -> list[str]:
     return found
 
 
-def read_coder_folder(folder: str | Path) -> CoderModel:
+def coder_bases(folder: Path) -> dict[str, str]:
+    """Subsistemas com codigo na pasta: {base: texto do .h que declara <base>_step(void)}."""
+    out: dict[str, str] = {}
+    for h in sorted(folder.glob("*.h")):
+        txt = read_text(h)
+        s = re.search(r"void\s+(\w+)_step\s*\(\s*void\s*\)\s*;", txt)
+        if s:
+            out.setdefault(s.group(1), txt)
+    return out
+
+
+def _own_files(files: list[Path], base: str, bases: list[str]) -> list[Path]:
+    """Arquivos de um subsistema: os dele e os que nao sao de nenhum outro."""
+    def owner(stem: str) -> str | None:
+        hits = [b for b in bases if stem == b or stem.startswith(b + "_")]
+        return max(hits, key=len) if hits else None
+    return [f for f in files if owner(f.stem) in (None, base)]
+
+
+def read_coder_folder(folder: str | Path, sub: str | None = None, hint: str | None = None) -> CoderModel:
+    """Le o codigo de um subsistema. `sub`: qual deles, se a pasta tiver mais de um; sem `sub`
+    (projeto antigo), vale o que tiver o nome do bloco (`hint`)."""
     folder = Path(folder)
     m = CoderModel(folder=folder)
     if not folder.is_dir():
@@ -140,17 +170,25 @@ def read_coder_folder(folder: str | Path) -> CoderModel:
         return m
 
     # descobre o modelo principal: o .h que declara <base>_step(void)
-    for h in m.h_files:
-        txt = _read(h)
-        s = re.search(r"void\s+(\w+)_step\s*\(\s*void\s*\)\s*;", txt)
-        if s:
-            m.base = s.group(1)
-            header = txt
-            break
-    else:
+    found = coder_bases(folder)
+    m.bases = list(found)
+    if not found:
         m.problems.append("nao achei a funcao <modelo>_step() nos arquivos .h; "
                           "esta pasta foi gerada pelo PLECS Coder?")
         return m
+    if sub and sub not in found:
+        m.problems.append(f"a pasta nao tem o codigo do subsistema '{sub}' (tem: {', '.join(found)}). "
+                          "Gere o codigo dele de novo no PLECS.")
+        return m
+    if not sub and len(found) > 1 and hint not in found:
+        m.problems.append(f"a pasta tem o codigo de mais de um subsistema ({', '.join(found)}): "
+                          "escolha qual usar (no projeto: \"subsistema\").")
+        return m
+    m.base = sub or (next(iter(found)) if len(found) == 1 else hint)
+    header = found[m.base]
+    if len(found) > 1:
+        m.c_files = _own_files(m.c_files, m.base, m.bases)
+        m.h_files = _own_files(m.h_files, m.base, m.bases)
 
     b = m.base
     ft = re.search(r"typedef\s+(\w+)\s+" + re.escape(b) + r"_FloatType\s*;", header)
@@ -164,7 +202,7 @@ def read_coder_folder(folder: str | Path) -> CoderModel:
     if m.has_params:
         m.params = _parse_struct(header, b, "Parameters")
 
-    all_c = "\n".join(_read(c) for c in m.c_files)
+    all_c = "\n".join(read_text(c) for c in m.c_files)
     st = re.search(r"const\s+(?:float|double)\s+" + re.escape(b) +
                    r"_sampleTime\s*=\s*([-+0-9.eE]+)\s*f?\s*;", all_c)
     if st:
@@ -184,8 +222,9 @@ def read_coder_folder(folder: str | Path) -> CoderModel:
         m.problems.append("aviso: ha entrada de bloco desligada no modelo do PLECS (fio solto); "
                           "o PLECS usa 0 no lugar dela. Confira: " + ", ".join(loose) + ".")
     if m.float_type == "double":
-        m.problems.append("aviso: o codigo usa double, que e lento no Cortex-M4. No PLECS, "
-                          "escolha ponto flutuante 'float' nas opcoes do Coder.")
+        m.problems.append("aviso: o codigo usa double, que e lento no Cortex-M4"
+                          + (", e os parametros dele nao podem ser mudados ao vivo no painel" if m.params
+                             else "") + ". No PLECS, escolha ponto flutuante 'float' nas opcoes do Coder.")
     return m
 
 

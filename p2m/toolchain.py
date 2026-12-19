@@ -231,6 +231,32 @@ def _friendly_compile_error(log: str) -> str:
     return ""
 
 
+def _brace_hint(src: Path) -> str:
+    """Secao do C-Script com chaves desiguais. O gcc aponta o erro so no fim do arquivo."""
+    if not re.fullmatch(r"cscript_\d+\.c", src.name):
+        return ""
+    out = []
+    parts = re.split(r'^#line 1 "C-Script (.*) \[(\w+)\]"$', src.read_text(encoding="utf-8"), flags=re.M)
+    for name, sec, code in zip(parts[1::3], parts[2::3], parts[3::3]):
+        code = re.split(r"^void p2m_cs\d+_\w+\(void\)$", code, flags=re.M)[0]
+        code = re.sub(r"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", " ", code, flags=re.S)
+        if re.search(r"^\s*#\s*(if|el)", code, re.M):
+            continue                  # #if/#else: so uma das partes conta, nao da para somar
+        left = code.count("{") - code.count("}") + (sec != "Declarations")   # a funcao gerada fecha com uma
+        if left:
+            out.append(f"  - C-Script {name}, secao {sec}: " +
+                       (f"{left} chave(s) '{{' sem fechar" if left > 0 else f"{-left} chave(s) '}}' a mais"))
+    return "\n".join(out)
+
+
+def _friendly_link_error(log: str) -> str:
+    """Funcao ou variavel usada no C-Script que nao existe em lugar nenhum."""
+    hits = re.findall(r"C-Script ([^\n]*?) \[(\w+)\]:(\d+): undefined reference to `([^']+)'", log)
+    return "Erro no codigo do C-Script:\n" + "\n".join(dict.fromkeys(
+        f"  - C-Script {n}, secao {s}, linha {ln}: '{f}' nao existe. Defina na secao Declarations ou "
+        "confira o nome." for n, s, ln, f in hits)) if hits else ""
+
+
 def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dict:
     tools = find_tools(settings)
     fam = family_info(board)
@@ -266,6 +292,9 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
         if rc:
             (out / "build_log.txt").write_text(log_all, encoding="utf-8")
             friendly = _friendly_compile_error(log)
+            braces = _brace_hint(src)
+            if braces:
+                friendly = "Erro no codigo do C-Script:\n" + braces
             where = f" (codigo do PLECS Coder, {src.parent.name[4:]})" if sub else ""
             raise ConfigError((friendly or f"Falha ao compilar {src.name}{where}:") +
                               f"\n\nDetalhes tecnicos:\n{log.strip()[:3000]}")
@@ -278,7 +307,8 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
     log_all += log
     (out / "build_log.txt").write_text(log_all, encoding="utf-8")
     if rc:
-        raise ConfigError(f"Falha na ligacao (link):\n{log.strip()[:3000]}")
+        raise ConfigError((_friendly_link_error(log) or "Falha na ligacao (link):") +
+                          f"\n\nDetalhes tecnicos:\n{log.strip()[:3000]}")
     _run([tools["objcopy"], "-O", "binary", elf, out / f"{name}.bin"])
     _, size_txt = _run([tools["size"], elf])
     nums = re.findall(r"^\s*(\d+)\s+(\d+)\s+(\d+)", size_txt, re.M)
@@ -288,7 +318,8 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
         flash, ram = text + data, data + bss
     warnings = [l for l in log_all.splitlines() if "warning" in l and
                 ("cscript_" in l or "C-Script " in l)]
-    return dict(elf=elf, flash=flash, ram=ram, warnings=warnings)
+    _, ver = _run([tools["gcc"], "-dumpfullversion"])
+    return dict(elf=elf, flash=flash, ram=ram, warnings=warnings, gcc=ver.strip()[:40])
 
 
 # outro programa ja abriu o ST-LINK (o libusb nega o acesso)

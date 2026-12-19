@@ -32,7 +32,7 @@ from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: 
 from p2m.generator import (ConfigError, load_board, make_plan, project_path,  # noqa: E402
                            tunable_params)
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
-                         describe_coder, describe_model, normalize_project,
+                         describe_model, list_coder, normalize_project,
                          list_boards, plan_summary, prepare)
 
 def _finite(o):
@@ -159,7 +159,7 @@ def run_job(job: Job, proj: dict, pdir: Path):
         res = toolchain.build(plan.board, out, settings, name="firmware")
         b = plan.board
         job.result.update(flash=res["flash"], ram=res["ram"], flash_kb=b["flash_kb"],
-                          ram_kb=b["ram_kb"], warnings=res["warnings"], elf=str(res["elf"]))
+                          ram_kb=b["ram_kb"], warnings=res["warnings"], elf=str(res["elf"]), gcc=res["gcc"])
         job.step(1, "ok")
         if job.action == "gravar":
             k = 2
@@ -321,11 +321,11 @@ class Handler(BaseHTTPRequestHandler):
         return d
 
     def api_coder(self, req):
-        d = describe_coder(req["path"])
-        if not d["base"] and d["problems"]:
-            raise ConfigError(d["problems"][0])
-        save_settings(last_coder=d["folder"])
-        return d
+        subs = list_coder(req["path"])
+        if not subs[0]["base"] and subs[0]["problems"]:
+            raise ConfigError(subs[0]["problems"][0])
+        save_settings(last_coder=subs[0]["folder"])
+        return dict(folder=subs[0]["folder"], subs=subs)
 
     def api_open_project(self, req):
         p = Path(req["path"])

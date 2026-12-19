@@ -235,14 +235,15 @@ class FakeBoard:
         self.t0 = time.time()
         self.ts = float(ts or 1e-4)
         self.label = str(label or "C-Script").replace("|", "/")
-        self.names = [str(n).replace(",", " ").replace("|", " ") for n in (names or ["u0", "y0"])][:8]
+        self.names = [str(n).replace(",", " ").replace("|", " ") for n in (names or ["u0", "y0"])]
         self.nu = max(0, min(int(nu if nu is not None else 1), len(self.names)))
-        self.chn = len(self.names)
+        self.chn = min(len(self.names), 8)         # como no firmware: 8 no osciloscopio, 16 na telemetria
         self.n = min(500, 8192 // (4 * self.chn))
         self.calc_max = 0.0
         self.scope_req = None
         self.closed = False
         self.params = [[str(n).replace(",", "_").replace("|", "_"), float(v)] for n, v in (params or [])]
+        self.saved = [list(p) for p in self.params]      # valores gravados: voltam ao reiniciar
         self.out = bool(auto_arm)       # armada (saidas ligadas)
         self.by_host = False
         self.reason = ""
@@ -255,7 +256,7 @@ class FakeBoard:
         us = [1.4 + 1.1 * math.sin(2 * math.pi * 50 * (k + 1) * t + k) + 0.25 * math.sin(2 * math.pi * 730 * t)
               + random.gauss(0, 0.01) for k in range(self.nu)]
         base = us or [1.4 + 1.1 * math.sin(2 * math.pi * 50 * t)]
-        ys = [min(max(2 * base[k % len(base)], 0.0), 3.3) for k in range(self.chn - self.nu)]
+        ys = [min(max(2 * base[k % len(base)], 0.0), 3.3) for k in range(len(self.names) - self.nu)]
         return us + ys
 
     def _push(self, b: bytes):
@@ -284,8 +285,8 @@ class FakeBoard:
                 self.out, self.reason = False, "o painel parou de responder (cabo solto, PC ou programa fechado)"
             sig = self._sig(t)
             if not self.out:                 # desarmada: so le as entradas; saidas em 0
-                sig = sig[:self.nu] + [0.0] * (self.chn - self.nu)
-            v = ",".join(f"{x:.5e}" for x in sig)
+                sig = sig[:self.nu] + [0.0] * (len(self.names) - self.nu)
+            v = ",".join(f"{x:.5e}" for x in sig[:16])
             self._push(f"#T|{int(t / self.ts)}|{calc:.5e}|{self.calc_max:.5e}|5.2|0|0|{v}|"
                        f"{int(self.out)}|{'' if self.out else self.reason}\n".encode())
             req = self.scope_req
@@ -306,7 +307,7 @@ class FakeBoard:
             else:
                 return False        # sem disparo: continua armado (o PC pode forcar)
         win = series[start:start + self.n]
-        payload = struct.pack(f"<{self.n * self.chn}f", *[x for row in win for x in row])
+        payload = struct.pack(f"<{self.n * self.chn}f", *[x for row in win for x in row[:self.chn]])
         self._push(f"#SCOPE|{self.n}|{self.chn}|{dt:.6e}|{pre}\n".encode() + payload + b"\n#END\n")
         self.pending = None
         return True
@@ -327,6 +328,7 @@ class FakeBoard:
             elif p[0] == "Z":
                 self.out, self.by_host, self.reason = False, False, ""
                 self.t0 = time.time()
+                self.params = [list(p) for p in self.saved]
                 self._push(b"\n[p2m] Simulador em PC\n")
                 self._info()
             elif p[0] == "I":

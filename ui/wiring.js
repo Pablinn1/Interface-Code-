@@ -44,7 +44,7 @@ function renameKeys(oldName, newName) {
   for (const c of Object.values(S.inCfg)) if (c.origem) c.origem = ren(c.origem);
 }
 
-function pinLabel(p) { return p.conn ? `${p.conn} · ${p.pin}` : `${p.pin} (lateral)`; }
+function pinLabel(p) { return p.button ? `B1 · ${p.pin} (botão azul)` : p.conn ? `${p.conn} · ${p.pin}` : `${p.pin} (lateral)`; }
 
 function pinsFor(dir, fn) {
   if (!S.board) return [];
@@ -53,7 +53,7 @@ function pinsFor(dir, fn) {
     if (dir === "in" && fn === "analogica") return p.adc !== null && p.adc !== undefined;
     if (dir === "out" && fn === "pwm_complementar") return p.pwm && (p.pwm_n || []).length && p.pwm_timer !== S.board.task_timer;
     if (dir === "out" && (fn === "pwm" || fn === "analogica")) return p.pwm && p.pwm_timer !== S.board.task_timer;
-    return true;
+    return !(dir === "out" && p.button);
   });
 }
 
@@ -74,7 +74,7 @@ function pinExtra(p, dir, fn) {
   if (dir === "in" && fn === "analogica") return ` — ADC canal ${p.adc}` + uart;
   if (dir === "out" && fn === "pwm_complementar") return ` — ${p.pwm} (N em ${p.pwm_n.join(" ou ")})` + uart;
   if (dir === "out" && (fn === "pwm" || fn === "analogica")) return ` — ${p.pwm}` + uart;
-  return (p.led ? " — LED da placa" : "") + uart;
+  return (p.led ? " — LED da placa" : p.button ? " — deixa de desarmar a placa" : "") + uart;
 }
 
 /* pinos que podem ser a saida complementar (CHxN) do pino escolhido */
@@ -143,10 +143,12 @@ function inOpts(key, c) {
       ` Com a placa armada, um valor fora da proteção (já em unidades reais) desliga tudo até reiniciar.</span>`;
   }
   if (c.funcao === "digital") {
+    const btn = (S.board.pins.find(p => p.pin === c.pino) || {}).button;
     return `<label class="field"><span>Resistor interno</span><select data-dir="in" data-sig="${esc(key)}" data-k="resistor">` +
       [["nenhum", "Nenhum"], ["pull-up", "Pull-up"], ["pull-down", "Pull-down"]].map(([v, l]) =>
         `<option value="${v}"${c.resistor === v ? " selected" : ""}>${l}</option>`).join("") + "</select></label>" +
-      `<label class="check"><input type="checkbox" data-dir="in" data-sig="${esc(key)}" data-k="invertido"${c.invertido ? " checked" : ""}> Invertido</label>`;
+      `<label class="check"><input type="checkbox" data-dir="in" data-sig="${esc(key)}" data-k="invertido"${c.invertido ? " checked" : ""}> Invertido</label>` +
+      (btn ? `<span class="note">Solto lê 1 e apertado lê 0 (a placa já tem o resistor). Marque <b>Invertido</b> para apertado = 1.</span>` : "");
   }
   if (c.funcao === "bloco")
     return `<span class="note">Recebe o valor calculado por outro bloco no mesmo período (sem passar por pino).</span>`;
@@ -327,8 +329,12 @@ function pinIn(name) {
   return p ? p.pin : n;
 }
 
+/* campos que a tela edita; os outros (ex.: "ferramentas") passam intactos ao gravar e salvar */
+const UI_KEYS = ["placa", "blocos", "entradas", "saidas", "break", "periodo", "forcar_float",
+  "parar_se_estourar", "armar_ao_ligar", "saida", "modelo", "cscript", "parametros"];
+
 function buildProject() {
-  const proj = { placa: S.board.id, blocos: [], entradas: [], saidas: [] };
+  const proj = Object.assign({}, S.extra, { placa: S.board.id, blocos: [], entradas: [], saidas: [] });
   for (const b of S.blocks) {
     const spec = Object.assign({ nome: b.name }, b.spec);
     if (b.kind === "cscript") {
@@ -412,6 +418,7 @@ function applyIo(proj) {
   const br = proj.break;
   S.brk = br && br.pino ? { pino: pinIn(br.pino), ativo: br.ativo || "baixo", resistor: br.resistor || "" } : defBrk();
   S.ioDropped = dropped;
+  S.extra = Object.fromEntries(Object.entries(proj).filter(([k]) => !UI_KEYS.includes(k)));
   S.ts = proj.periodo || null;
   S.opts = { float: proj.forcar_float !== false, stop: proj.parar_se_estourar !== false, out: proj.saida || "",
     arm: !!proj.armar_ao_ligar };

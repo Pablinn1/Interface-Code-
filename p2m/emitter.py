@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from .coder_reader import CoderModel, read_text
 from .generator import ROOT, Block, Plan, _port_pin, tunable_params
 
 
@@ -38,21 +39,44 @@ def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
     _emit_config(plan, out, force_float, on_overrun_stop)
     _emit_io(plan, out)
     cs_index = 0
+    copied: set[Path] = set()
     for b in plan.blocks:
         if b.kind == "cscript":
             b.cs_index = cs_index
             _emit_cscript(plan, b, out)
             cs_index += 1
         else:
-            dst = out / f"blk_{b.coder.base}"
-            dst.mkdir()
-            for f in b.coder.c_files + b.coder.h_files:
-                shutil.copy2(f, dst / f.name)
+            _copy_coder(b.coder, out / f"blk_{b.coder.base}", force_float, copied)
     _emit_model(plan, out)
     fam = ROOT / "families" / plan.board["family"]
     for f in fam.glob("*.[ch]"):
         shutil.copy2(f, out / f.name)
-    shutil.copy2(ROOT / "runtime" / "p2m_cscript.h", out / "p2m_cscript.h")
+    for f in (ROOT / "runtime").glob("*.h"):
+        shutil.copy2(f, out / f.name)
+
+
+def _copy_coder(m: CoderModel, dst: Path, force_float: bool, copied: set[Path]):
+    """Copia o codigo do PLECS Coder. `copied`: .c ja copiados por outro bloco da mesma pasta.
+
+    Os C-Scripts de dentro do subsistema (<base>_0.c...) guardam o 'double' escrito pelo usuario
+    mesmo com o resto em float. Com forcar_float eles recebem p2m_float.h e, pelo nome
+    cscript_*, as mesmas opcoes de compilacao dos C-Scripts lidos do .plecs. Num modelo em
+    double ficam como estao: a estrutura que eles trocam com o resto e de double.
+    """
+    dst.mkdir()
+    single = set(m.cscript_files) if force_float and m.float_type == "float" else set()
+    for f in m.c_files + m.h_files:
+        if f.suffix == ".c":
+            if f in copied:
+                continue
+            copied.add(f)
+        if f in single:
+            code = read_text(f).replace("\r\n", "\n")      # write_text poe os \r de novo no Windows
+            (dst / f"cscript_{f.name}").write_text(
+                f'/* copiado de {f.name} por plecs2mcu (forcar_float: double -> float) */\n'
+                f'#include "p2m_float.h"\n{code}', encoding="utf-8")
+        else:
+            shutil.copy2(f, dst / f.name)
 
 
 # --------------------------------------------------------------- config
@@ -280,7 +304,7 @@ def _emit_cscript(plan: Plan, b: Block, out: Path):
     src.append("")
 
     def section(key, label):
-        code = cs.code.get(key, "") or ""
+        code = (cs.code.get(key, "") or "").replace("\r\n", "\n")
         return f'#line 1 "C-Script {b.name} [{label}]"\n{code}\n'
 
     src.append(section("Declarations", "Declarations"))

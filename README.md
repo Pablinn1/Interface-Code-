@@ -63,6 +63,15 @@ janela com três passos:
 3. *Coder options* → Target **Generic** → *Build*. Sai uma pasta `<modelo>_codegen`;
    é essa pasta que entra no passo 1.
 
+- **Dois subsistemas no mesmo modelo** (ex.: `CTRL` e `PLANTA`): o PLECS põe o código dos dois
+  na mesma pasta. A tela lista os subsistemas da pasta e cada um entra como um bloco.
+- **C-Script dentro do subsistema:** pode. O PLECS gera o resto em `float`, mas deixa o `double`
+  que você escreveu no C-Script, e cada conta em `double` é feita em software. Com a opção
+  *Trocar double por float* (padrão), o programa troca também esse código. `SetErrorMessage`
+  dele para a placa, com a mensagem no painel.
+- `CurrentTime` nesse C-Script: o próprio PLECS recusa gerar o código (opção de tempo absoluto
+  do Coder).
+
 #### Planta feita de componentes (HIL)
 
 O circuito pode ser montado com componentes (fonte, R, L, C, medidores) em vez de funções de
@@ -171,11 +180,11 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 
 | Campo | Significado |
 |---|---|
-| `blocos` | lista de blocos: `tipo` `cscript` (`modelo` + `cscript` + `parametros`) ou `coder` (`pasta` do `*_codegen`) |
+| `blocos` | lista de blocos: `tipo` `cscript` (`modelo` + `cscript` + `parametros`) ou `coder` (`pasta` do `*_codegen`; `subsistema` se a pasta tiver mais de um) |
 | `sinal` | `bloco.porta` (nome da porta do Coder; no C-Script `u0`/`y0`, ou `u<terminal>.<índice>` com várias entradas ou vetores) |
 | entrada `bloco` | recebe a saída `origem` de outro bloco no mesmo período (sem pino) |
 | entrada `analogica` | ADC; o C-Script recebe `tensão_no_pino × escala + offset` (unidades reais); `limite` `[mín, máx]` (unidades reais, `null` = sem) para tudo se sair da faixa com a placa armada |
-| entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`) |
+| entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`). Botão azul da Nucleo: `PC13` (aí ele deixa de desarmar a placa) |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
 | saída `pwm_complementar` | braço de duas chaves no TIM1: `pino` (CHx, chave de cima) + `pino_n` (CHxN, chave de baixo) + `tempo_morto` (s, obrigatório); `faixa`, `freq_pwm`, `portadora` e `sincronizar` como no `pwm` (veja abaixo) |
@@ -184,7 +193,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
 | `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco |
 | `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
-| `forcar_float` | troca `double` por `float` (o FPU do Cortex-M4 só faz `float`); padrão `true` |
+| `forcar_float` | troca `double` por `float` nos C-Scripts, também nos de dentro do código do Coder (o FPU do Cortex-M4 só faz `float`); padrão `true`. Não mexe num modelo do Coder gerado em `double`: aí a tela avisa |
 | `parar_se_estourar` | desliga as saídas se o cálculo não couber no período; padrão `true` |
 | `armar_ao_ligar` | liga as saídas sozinha ao energizar (HIL, uso sem PC); padrão `false`: parte desarmada |
 
@@ -437,6 +446,7 @@ boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+runtime/p2m_float.h       troca de double por float (forcar_float)
 cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)

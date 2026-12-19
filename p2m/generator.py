@@ -250,7 +250,7 @@ def _load_block(spec: dict, proj_dir: Path, warnings: list) -> Block:
         return b
     if kind == "coder":
         folder = find_codegen_folder(project_path(proj_dir, spec["pasta"]))
-        m = read_coder_folder(folder)
+        m = read_coder_folder(folder, spec.get("subsistema"), spec.get("nome"))
         hard = [p for p in m.problems if not p.startswith("aviso")]
         if hard:
             raise ConfigError(f"Codigo do PLECS Coder em {folder}:\n  - " + "\n  - ".join(hard))
@@ -462,6 +462,9 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         if fn in PWM_FUNCS:
             _pwm_output(plan, board, clk, o, s, who, pin, fn, claim, chan_used)
         elif fn == "digital":
+            if pin == board.get("button"):
+                raise ConfigError(f"{who}: o pino {pin} e o do botao da placa, que o liga ao GND quando "
+                                  "apertado (curto na saida). Use outro pino.")
             plan.dout.append(dict(pin=pin, sig=s, thr=float(o.get("limiar", 0.5))))
         else:
             raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use pwm, pwm_complementar, "
@@ -656,8 +659,11 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
     dead = _dead_time(who, o.get("tempo_morto"), clk, 2 * parr if center else parr + 1) if comp else None
     prev = plan.pwmtim.get(tim)
     if prev and (prev["arr"], prev["center"]) != (parr, center):
-        raise ConfigError(f"{who}: {tim} ja foi configurado com outra "
-                          "frequencia/portadora por outra saida do mesmo timer.")
+        o1 = next(p for p in plan.pwm if p["timer"] == tim)
+        raise ConfigError(f"{who} ({pin}): o {tim} ja esta em {o1['freq'] / 1e3:g} kHz com portadora "
+                          f"{'triangular' if prev['center'] else 'dente'}, por causa da saida {o1['sig'].name} "
+                          f"({o1['pin']}). As saidas do mesmo timer tem de ter a mesma frequencia e a mesma "
+                          "portadora: iguale as duas ou use um pino de outro timer.")
     first_dead = bool(dead) and not (prev and prev.get("dead"))
     if dead and not first_dead and prev["dead"]["dtg"] != dead["dtg"]:
         raise ConfigError(f"{who}: o {tim} tem um tempo morto so para todos os canais, e outra saida "

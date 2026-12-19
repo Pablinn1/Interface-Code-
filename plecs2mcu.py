@@ -23,12 +23,14 @@ from p2m import toolchain  # noqa: E402
 
 def cmd_listar(model: Path):
     if model.is_dir() or model.name.endswith("_codegen"):
-        from p2m.coder_reader import read_coder_folder
-        m = read_coder_folder(model)
-        print(f"- PLECS Coder: {m.base}  periodo {m.ts}  ({m.float_type})")
-        print(f"    entradas {[p.name for p in m.inputs]}  saidas {[p.name for p in m.outputs]}")
-        for pr in m.problems:
-            print(f"    ATENCAO: {pr}")
+        from p2m.coder_reader import coder_bases, read_coder_folder
+        for sub in (list(coder_bases(model)) if model.is_dir() else []) or [None]:
+            m = read_coder_folder(model, sub)
+            if m.base:
+                print(f"- PLECS Coder: {m.base}  periodo {m.ts}  ({m.float_type})")
+                print(f"    entradas {[p.name for p in m.inputs]}  saidas {[p.name for p in m.outputs]}")
+            for pr in m.problems:
+                print(f"    ATENCAO: {pr}")
         return
     found = find_cscripts(model)
     if not found:
@@ -98,7 +100,7 @@ def cmd_projeto(path: Path, action: str):
     settings = proj.get("ferramentas", {})
     res = toolchain.build(b, out, settings, name="firmware")
     print(f"Compilado: {res['elf'].name}  (flash {res['flash']/1024:.1f} KB de {b['flash_kb']} KB, "
-          f"RAM {res['ram']/1024:.1f} KB de {b['ram_kb']} KB)")
+          f"RAM {res['ram']/1024:.1f} KB de {b['ram_kb']} KB, GCC {res['gcc']})")
     for w in res["warnings"]:
         print(f"Aviso do compilador: {w}")
     if action == "compilar":
@@ -183,6 +185,9 @@ def main(argv):
             cmd_projeto(Path(argv[2]).resolve(), argv[1])
     except ConfigError as e:
         print(f"\nNao deu certo:\n{e}")
+        return 1
+    except FileNotFoundError as e:
+        print(f"\nArquivo nao encontrado: {e.filename}")
         return 1
     except (KeyError, json.JSONDecodeError) as e:
         print(f"\nArquivo de projeto com problema: {e}")
