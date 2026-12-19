@@ -176,11 +176,13 @@ def plan_summary(plan: Plan) -> dict:
             desc += (f"; comanda a tarefa e o ADC: amostra {SYNC_DESC[sy['point']]}"
                      + (f", 1 a cada {sy['n']} períodos" if sy["n"] > 1 else ", todo período"))
             if sy["n_ain"]:
-                lim = (f"duty ≥ {sy['dlim']:.0f} %" if sy["point"] == "vale"
-                       else f"duty ≤ {100 - sy['dlim']:.0f} %")
-                desc += ((f"; a leitura leva {sy['span_us']:.1f} µs, centrada" if sy["n_ain"] == 1 else
-                          f"; as {sy['n_ain']} leituras levam {sy['span_us']:.1f} µs, centradas")
-                         + f" no {sy['point']}, longe do chaveamento com {lim}")
+                lim = (f"duty ≥ {sy['dlim']} %" if sy["point"] == "vale"
+                       else f"duty ≤ {100 - sy['dlim']} %")
+                desc += ((f"; a leitura cai no {sy['point']} (a amostragem, de {sy['smp_us']:.1f} µs, "
+                          "termina nele)" if sy["n_ain"] == 1 else
+                          f"; as {sy['n_ain']} leituras, uma a cada {sy['conv_us']:.1f} µs, ficam "
+                          f"centradas no {sy['point']}")
+                         + f"; longe do chaveamento com {lim}")
         rows.append(dict(sig=p["sig"].name, pin=p["pin"], dir="out", desc=desc))
     for d in plan.dout:
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="out",

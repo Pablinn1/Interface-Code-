@@ -245,16 +245,24 @@ saída PWM (no arquivo: `"sincronizar": "vale"` ou `"pico"`):
 ```
 PWM (portadora triangular)  /\/\/\/\   vale = meio do pulso ligado, pico = meio do desligado
 TIM2 (tarefa)   escravo do timer do PWM: parte junto com ele, com a fase acertada
-ADC             disparado pelo TIM2: a leitura fica centrada no vale (ou no pico)
+ADC             disparado pelo TIM2, adiantado: a leitura cai no vale (ou no pico)
 ```
 
 - Só vale com portadora **triangular**, e o período da tarefa precisa ser um número
   inteiro de períodos do PWM (ex.: PWM 20 kHz com tarefa de 50 µs, 100 µs, 1 ms...).
   A tela sugere frequências que servem quando não bate.
-- As entradas analógicas são lidas uma depois da outra (~3,2 µs cada no F401,
-  ~3,4 µs na Blue Pill). O disparo é adiantado para a janela de leitura ficar
-  centrada no ponto escolhido; o resumo mostra a faixa de duty em que ela fica
-  longe do chaveamento, e a tela avisa se o PWM for rápido demais para isso.
+- O ADC acompanha o pino durante a amostragem (2,7 µs no F401) e congela a tensão no
+  **fim** dela: esse é o instante da leitura. O disparo é adiantado para que ele caia
+  no ponto escolhido. Com várias entradas, lidas uma depois da outra (~3,2 µs cada no
+  F401, ~3,4 µs na Blue Pill), as leituras ficam centradas no ponto.
+- O resumo mostra a faixa de duty em que nenhuma borda do PWM cai entre o começo da
+  primeira amostragem e a última leitura; a tela avisa se o PWM for rápido demais.
+- **Medido na placa** (Nucleo, 20 kHz, D7 ligado ao A0, sem osciloscópio): variando o
+  duty de 1 em 1 ciclo do timer (12 ns), a leitura vira quando a borda passa pelo
+  instante do ADC. Até o commit `2762e34`, que centrava a amostragem inteira, a leitura
+  caía 1,37 µs depois do vale (115 ciclos), sem variar 1 ciclo em 52 mil medições
+  (~7 min). Descontado o adiantamento, do disparo à leitura são 227 ciclos: os 224 da
+  amostragem mais 3 (36 ns), o atraso esperado com a correção.
 - O novo duty, calculado logo após a leitura, entra no próximo pico ou vale da
   portadora (preload).
 - Um PWM só por projeto comanda a tarefa (TIM1, TIM3 ou TIM4). Sem a opção, nada

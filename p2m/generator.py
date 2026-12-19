@@ -750,25 +750,31 @@ def _apply_sync(plan: Plan, board: dict, clk: float):
             f"{who}: para sincronizar, o periodo da tarefa ({ts_txt}) precisa ser um numero "
             f"inteiro de periodos do PWM ({tp_us:.4g} us). Frequencias de PWM que servem com este "
             f"periodo: {sug}. Ou use um periodo da tarefa multiplo de {tp_us:.4g} us.")
-    # As entradas analogicas sao lidas uma depois da outra; o disparo e adiantado para
-    # que a janela de leitura fique centrada no ponto escolhido (vale ou pico).
+    # O ADC segue a tensao do pino durante a amostragem e so a congela no FIM dela: esse e o
+    # instante da leitura. As entradas sao lidas uma depois da outra; o disparo e adiantado
+    # para que os instantes de leitura fiquem centrados no ponto escolhido (com uma entrada,
+    # exatamente nele). Medido na F401 (README, "ADC sincronizado"): do disparo a leitura
+    # vao a amostragem + ~36 ns, que ficam como atraso.
     n_ain = len(plan.ain)
     smp, conv = _adc_timing(board)
-    span = (n_ain - 1) * conv + smp if n_ain else 0.0
-    lead = round(span / 2 * clk)
+    spread = (n_ain - 1) * conv if n_ain else 0.0    # da primeira a ultima leitura
+    ahead = smp + spread / 2 if n_ain else 0.0       # do disparo ate o ponto escolhido
+    lead = round(ahead * clk)
     point = 0 if sy["point"] == "vale" else sy["parr"]
     off = (point - lead) % task_ticks            # ciclos do inicio ate o 1o disparo
     k = round(off / psc1) % (plan.task_arr + 1)  # com prescaler: erro < 1 passo (desprezivel)
     tp = pwm_ticks / clk
-    dlim = min(100.0, span / tp * 100)           # duty minimo (vale) para caber no pulso
+    # Margem para o ruido do chaveamento: nenhuma borda da amostragem da 1a entrada em diante.
+    # O lado que manda e o de antes do ponto (2 x ahead de largura de pulso).
+    dlim = min(100.0, 2 * ahead / tp * 100)      # duty minimo (vale); no pico, 100 - dlim
     sy.update(itr=int(itr), n=task_ticks // pwm_ticks,
               cnt0=(plan.task_arr + 1 - k) % (plan.task_arr + 1),
-              n_ain=n_ain, span_us=span * 1e6, dlim=dlim)
-    if n_ain and span > tp / 4:
-        cond = (f"duty de pelo menos {dlim:.0f} %" if sy["point"] == "vale"
-                else f"duty de no maximo {100 - dlim:.0f} %")
-        what = (f"a entrada analogica leva {span * 1e6:.1f} us para ser lida" if n_ain == 1
-                else f"as {n_ain} entradas analogicas levam {span * 1e6:.1f} us para serem lidas")
+              n_ain=n_ain, smp_us=smp * 1e6, conv_us=conv * 1e6, dlim=math.ceil(dlim - 1e-9))
+    if n_ain and dlim > 25:
+        cond = (f"duty de pelo menos {sy['dlim']} %" if sy["point"] == "vale"
+                else f"duty de no maximo {100 - sy['dlim']} %")
+        what = (f"a amostragem da entrada analogica leva {smp * 1e6:.1f} us" if n_ain == 1
+                else f"as {n_ain} entradas analogicas levam {(smp + spread) * 1e6:.1f} us para serem lidas")
         plan.warnings.append(
             f"{who}: {what} e o PWM tem periodo de "
             f"{tp * 1e6:.1f} us: a leitura so fica longe do chaveamento com {cond}. "
