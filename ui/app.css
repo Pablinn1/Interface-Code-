@@ -104,6 +104,7 @@ table.io select.pin { width: 260px; }
 .opts { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .opts .field input { width: 92px; }
 .opts .field select { width: 130px; }
+.opts .field select[data-k="freq_sig"] { width: 190px; }
 .opts .note { color: var(--muted); font-size: 12px; max-width: 280px; padding-bottom: 6px; }
 #brkBox .opts .field select { width: 220px; }
 #brkBox > .note { display: block; color: var(--muted); font-size: 12.5px; margin-top: 8px; }

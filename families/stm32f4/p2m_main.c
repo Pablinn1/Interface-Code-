@@ -26,6 +26,11 @@
  * e gravado uma vez so, com a trava LOCK 2 (tempo morto e polaridades fixos ate
  * reiniciar). Desarmada ou parada: MOE = 0 e os pinos viram saida comum em 0.
  *
+ * Frequencia pelo codigo (P2M_NUM_FVAR > 0): uma saida de bloco da a frequencia, em
+ * Hz, de um timer. Fase pelo codigo (P2M_PHASE_TIM): cada canal desse timer e uma onda
+ * de 50 % (modo toggle) com atraso em graus, de 0 a 180 entre os canais. Nos dois casos
+ * os registradores novos entram todos juntos no mesmo evento do timer (bit UDIS).
+ *
  * Telemetria e osciloscopio: USART2 -> USB do ST-LINK (porta COM virtual),
  * 115200 8N1. Protocolo descrito antes de main().
  */
@@ -67,6 +72,9 @@ extern const char * const p2m_param_names[];
 #endif
 #ifndef P2M_BRK
 #define P2M_BRK 0               /* 1 = entrada de break do TIM1 (desliga por hardware) */
+#endif
+#ifndef P2M_NUM_FVAR
+#define P2M_NUM_FVAR 0          /* timers com a frequencia vinda do codigo */
 #endif
 #ifndef P2M_UART_ENABLED
 #define P2M_UART_ENABLED 1      /* 0 = pinos da serial usados no projeto: painel so pelo ST-LINK */
@@ -363,10 +371,14 @@ static int bad_output(void)
     return -1;
 }
 
+#include "p2m_pwmvar.h"
+
 static void outputs_write(void)
 {
+    PWMVAR_BEGIN();              /* frequencia nova; segura a troca dos registradores */
     for (int k = 0; k < P2M_NUM_PWM; k++) {
         const p2m_pwm_t *o = &p2m_pwm[k];
+        if (IS_PHASE(o)) continue;                   /* 50 % com fase: PWMVAR_END */
         float d = (p2m_y[o->y_index] - o->vmin) / (o->vmax - o->vmin);
         if (d < 0.0f) d = 0.0f;
         if (d > 1.0f) d = 1.0f;
@@ -374,6 +386,7 @@ static void outputs_write(void)
         uint32_t top = (o->tim->CR1 & TIM_CR1_CMS) ? arr : arr + 1u;
         *tim_ccr(o->tim, o->ch) = (uint32_t)(d * (float)top + 0.5f);
     }
+    PWMVAR_END();                /* fases; libera: tudo entra junto no proximo evento do timer */
     for (int k = 0; k < P2M_NUM_DOUT; k++) {
         const p2m_dout_t *o = &p2m_dout[k];
         o->port->BSRR = (p2m_y[o->y_index] > o->threshold) ? (1u << o->pin)
@@ -399,18 +412,21 @@ static void outputs_off(void)
 #endif
     for (int k = 0; k < P2M_NUM_DOUT; k++)
         p2m_dout[k].port->BSRR = 1u << (p2m_dout[k].pin + 16u);
+    PWMVAR_OFF();                /* volta a frequencia de partida */
 }
 
 /* devolve os pinos aos timers (duty 0 ate a tarefa escrever). Num par complementar,
  * duty 0 = chave de cima desligada e a de baixo ligada o periodo todo. */
 static void outputs_on(void)
 {
+    PHASE_RESET();               /* pernas com fase: todas do zero, em fase, timer parado */
     for (int k = 0; k < P2M_NUM_PWM; k++)
         pin_pwm(&p2m_pwm[k]);
 #if P2M_NUM_PWMN > 0
     for (int k = 0; k < P2M_NUM_PWMN; k++)
         pin_pwmn(&p2m_pwmn[k]);
 #endif
+    PHASE_START();
 }
 
 #if P2M_BRK
@@ -704,6 +720,7 @@ static void outputs_init(void)
         if (t == TIM1) t->BDTR |= TIM_BDTR_MOE;
         t->EGR = TIM_EGR_UG;
     }
+    PHASE_RESET();
 #ifdef P2M_TIM1_BDTR
     TIM1->BDTR &= ~TIM_BDTR_MOE;                      /* so o arm() liga */
     TIM1->SR = ~TIM_SR_BIF;

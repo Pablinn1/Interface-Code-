@@ -141,7 +141,7 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
             f"#define P2M_SYNC_ITR {sy['itr']}u",
             f"#define P2M_SYNC_CNT0 {sy['cnt0']}u",
         ]
-    lines += _tim1_lines(plan)
+    lines += _tim1_lines(plan) + _var_lines(plan)
     if plan.uart_off:
         lines.append("#define P2M_UART_ENABLED 0   /* pinos da serial usados no projeto: painel so pelo ST-LINK */")
     pr, rlr = plan.wdg
@@ -161,6 +161,18 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         lines += ["#define P2M_HAS_LED 0"]
     lines += ["#endif", ""]
     (out / "p2m_config.h").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _var_lines(plan: Plan) -> list[str]:
+    """Frequencia e fase vindas do codigo (projetos sem elas ficam iguais a antes)."""
+    out = []
+    nf = sum(1 for v in plan.pwmtim.values() if v.get("fvar"))
+    if nf:
+        out.append(f"#define P2M_NUM_FVAR {nf}   /* timers com a frequencia vinda do codigo */")
+    ph = [t for t, v in plan.pwmtim.items() if v.get("phase")]
+    if ph:
+        out.append(f"#define P2M_PHASE_TIM {ph[0]}   /* saidas de 50 % com fase vinda do codigo */")
+    return out
 
 
 def tim1_bdtr(plan: Plan) -> tuple[int, list[str]] | None:
@@ -264,6 +276,12 @@ def _emit_io(plan: Plan, out: Path):
           arr("p2m_pwm_t", "p2m_pwm", pwm, "{0}")]
     if pwmn:     # so existe com PWM complementar (projetos sem ele ficam iguais a antes)
         io.append(arr("p2m_pwmn_t", "p2m_pwmn", pwmn, "{0}"))
+    clk = plan.board["timer_clk_mhz"] * 1e6
+    fvar = [f"{{{t}, {v['fvar']['sig'].flat}, {v['fvar']['sub']}, {v['arr']}u, {_cfloat(clk / v['fvar']['div'])}, "
+            f"{_cfloat(v['fvar']['lo'])}, {_cfloat(v['fvar']['hi'])}}}  /* {v['fvar']['sig'].name} (Hz) */"
+            for t, v in plan.pwmtim.items() if v.get("fvar")]
+    if fvar:     # idem: so com frequencia vinda do codigo
+        io.append(arr("p2m_fvar_t", "p2m_fvar", fvar, "{0}"))
     io += [arr("p2m_dout_t", "p2m_dout", dout, "{0}"),
            arr("char * const", "p2m_u_names", [clean(s.name) for s in plan.u], '""'),
            arr("char * const", "p2m_y_names", [clean(s.name) for s in plan.y], '""'),

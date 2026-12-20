@@ -50,6 +50,15 @@ typedef struct {            /* saida complementar (CHxN) de um PWM do TIM1, com 
     uint8_t af;
 } p2m_pwmn_t;
 
+typedef struct {            /* timer com a frequencia vinda de uma saida de bloco */
+    TIM_TypeDef *tim;
+    uint8_t y_index;        /* frequencia em Hz, em p2m_y[] */
+    uint8_t sub;            /* ARR = clk / f - sub */
+    uint32_t arr0;          /* ARR ao armar (freq_pwm) */
+    float clk;              /* contagens por segundo (metade na triangular e na fase) */
+    float fmin, fmax;       /* faixa permitida (Hz) */
+} p2m_fvar_t;
+
 typedef struct {            /* saida digital */
     GPIO_TypeDef *port;
     uint8_t pin;
@@ -62,6 +71,7 @@ extern const p2m_din_t    p2m_din[];
 extern const p2m_pwmtim_t p2m_pwmtim[];
 extern const p2m_pwm_t    p2m_pwm[];
 extern const p2m_pwmn_t   p2m_pwmn[];
+extern const p2m_fvar_t   p2m_fvar[];
 extern const p2m_dout_t   p2m_dout[];
 extern const char * const p2m_u_names[];
 extern const uint8_t p2m_uvis[];      /* entradas mostradas no painel (indices de p2m_u) */

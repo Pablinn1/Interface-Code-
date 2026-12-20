@@ -61,7 +61,7 @@ class Plan:
     ain: list = field(default_factory=list)
     din: list = field(default_factory=list)
     pwm: list = field(default_factory=list)
-    pwmtim: dict = field(default_factory=dict)   # nome -> {arr, center}
+    pwmtim: dict = field(default_factory=dict)   # nome -> {arr, center, phase, fvar, dead}
     dout: list = field(default_factory=list)
     links: list = field(default_factory=list)    # (Signal destino u, Signal origem y)
     order: list = field(default_factory=list)    # indices dos blocos na ordem de execucao
@@ -280,8 +280,8 @@ def _resolve(sigs: list[Signal], spec, kind: str, single: bool) -> Signal:
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        raise ConfigError(f"Ha mais de um {kind} chamado '{name}'; use bloco.sinal.")
-    raise ConfigError(f"Nao existe {kind} chamado '{name}'.")
+        raise ConfigError(f"Ha mais de uma {kind} chamada '{name}'; use bloco.sinal.")
+    raise ConfigError(f"Nao existe {kind} chamada '{name}'.")
 
 
 def project_label(blocks: list[Block]) -> str:
@@ -460,7 +460,8 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
         claim(pin, who)
         fn = o.get("funcao", "pwm")
         if fn in PWM_FUNCS:
-            _pwm_output(plan, board, clk, o, s, who, pin, fn, claim, chan_used)
+            _pwm_output(plan, board, clk, o, s, who, pin, fn, claim, chan_used,
+                        lambda nm: _resolve(y, nm, "saida", single))
         elif fn == "digital":
             if pin == board.get("button"):
                 raise ConfigError(f"{who}: o pino {pin} e o do botao da placa, que o liga ao GND quando "
@@ -468,7 +469,9 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             plan.dout.append(dict(pin=pin, sig=s, thr=float(o.get("limiar", 0.5))))
         else:
             raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use pwm, pwm_complementar, "
-                              "analogica ou digital).")
+                              "pwm_fase, analogica ou digital).")
+
+    _check_phase(plan)
 
     # ---- protecao por hardware (break do timer avancado)
     if proj.get("break"):
@@ -543,7 +546,7 @@ def _limits(who: str, lim) -> tuple[float | None, float | None]:
 
 
 PULLS = {"nenhum": 0, "pull-up": 1, "pull-down": 2}
-PWM_FUNCS = ("pwm", "analogica", "pwm_complementar")
+PWM_FUNCS = ("pwm", "analogica", "pwm_complementar", "pwm_fase")
 CARRIERS = ("triangular", "dente")
 BRK_LEVELS = ("baixo", "alto")
 DEAD_MAX_TICKS = 1008          # maior tempo morto que o campo DTG do timer representa
@@ -604,10 +607,65 @@ def _dead_time(who: str, raw, clk: float, period_ticks: int) -> dict:
     return dict(dtg=dtg, ticks=real, s=real / clk, frac=real / period_ticks)
 
 
+def _pwm_reload(who: str, clk: float, freq: float, carrier: str) -> int:
+    """Frequencia -> valor do ARR do timer (16 bits), conferindo os limites.
+
+    triangular: conta 0..ARR..0 (2 x ARR contagens por periodo); dente: 0..ARR (ARR + 1);
+    fase: 0..ARR duas vezes por periodo (cada canal troca de nivel uma vez por volta).
+    """
+    div = 1 if carrier == "dente" else 2
+    arr = round(clk / freq / div) - (0 if carrier == "triangular" else 1)
+    with_ = "com fase pelo codigo" if carrier == "fase" else f"com portadora {carrier}"
+    if arr > 65535:
+        raise ConfigError(f"{who}: {freq:g} Hz e baixo demais para o timer de 16 bits "
+                          f"(minimo {math.ceil(clk / div / 65536)} Hz {with_}).")
+    if arr < 20:
+        what = "a fase" if carrier == "fase" else "o duty"
+        raise ConfigError(f"{who}: {freq:g} Hz e alto demais: {what} ficaria com menos de "
+                          f"20 degraus (maximo ~{clk / div / 21 / 1e3:.0f} kHz).")
+    return arr
+
+
+def _freq_range(who: str, o: dict, freq: float) -> tuple[float, float]:
+    """'faixa_freq': [minima, maxima] em Hz, obrigatoria quando a frequencia vem do codigo."""
+    r = o.get("faixa_freq")
+    try:
+        lo, hi = (float(x) for x in r)
+    except (TypeError, ValueError):
+        lo = hi = float("nan")
+    if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo < hi):
+        raise ConfigError(
+            f"{who}: a frequencia vem do codigo; informe a faixa permitida em Hz, a menor e a maior "
+            "(faixa_freq, ex.: [80000, 150000]). Fora dela a placa usa o limite mais proximo: escolha "
+            "valores que o conversor aguenta.")
+    if not lo <= freq <= hi:
+        raise ConfigError(f"{who}: a frequencia ao armar ({freq:g} Hz) precisa estar dentro da faixa "
+                          f"permitida ({lo:g} a {hi:g} Hz).")
+    return lo, hi
+
+
+def _check_phase(plan: Plan):
+    """Saidas com fase: a fase e entre elas, entao todas no mesmo timer (o mesmo contador)."""
+    ph = [p for p in plan.pwm if p["fn"] == "pwm_fase"]
+    if not ph:
+        return
+    tims = sorted({p["timer"] for p in ph})
+    if len(tims) > 1:
+        raise ConfigError(
+            "PWM com fase: todas as saidas tem de ficar em pinos do mesmo timer, porque a fase e medida "
+            "entre elas. Agora: " + ", ".join(f"{p['sig'].name} em {p['pin']} ({p['timer']})" for p in ph) + ".")
+    if len({p["ch"] for p in ph}) == 1:
+        plan.warnings.append(
+            f"saida {ph[0]['sig'].name}: PWM com fase sozinho: a fase so existe em relacao a outra "
+            "saida do mesmo timer. Assim ele e uma onda quadrada de 50 % e o valor da fase nao muda nada.")
+
+
 def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: str, pin: str,
-                fn: str, claim, chan_used: dict):
-    """Saida PWM: duty direto, tensao media (PWM + RC) ou par complementar com tempo morto."""
-    comp = fn == "pwm_complementar"
+                fn: str, claim, chan_used: dict, find_out):
+    """Saida PWM: duty direto, tensao media (PWM + RC), par complementar com tempo morto ou
+    onda de 50 % com fase. A frequencia e fixa ou vem de uma saida de bloco (freq_sinal)."""
+    phase = fn == "pwm_fase"
+    comp = fn == "pwm_complementar" or (phase and bool(o.get("pino_n")))
     if fn == "analogica" and board.get("has_dac"):
         plan.warnings.append(f"{who}: placa tem DAC, mas o gerador ainda usa PWM+RC.")
     if pin not in board["pwm_out"]:
@@ -643,35 +701,52 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
         freq = 0.0
     if not freq > 0 or not math.isfinite(freq):
         raise ConfigError(f"{who}: frequencia do PWM invalida ({o.get('freq_pwm')}).")
-    carrier = o.get("portadora") or ("dente" if fn == "analogica" else "triangular")
-    if carrier not in CARRIERS:
-        raise ConfigError(f"{who}: portadora '{carrier}' desconhecida. Use triangular ou dente.")
+    if phase:
+        carrier = "fase"
+    else:
+        carrier = o.get("portadora") or ("dente" if fn == "analogica" else "triangular")
+        if carrier not in CARRIERS:
+            raise ConfigError(f"{who}: portadora '{carrier}' desconhecida. Use triangular ou dente.")
     center = carrier == "triangular"
-    div = 2 if center else 1
-    parr = round(clk / freq / div) - (0 if center else 1)
-    fmin = clk / div / 65536
-    if parr > 65535:
-        raise ConfigError(f"{who}: {freq:g} Hz e baixo demais para o timer de 16 bits "
-                          f"(minimo {fmin:.0f} Hz com portadora {carrier}).")
-    if parr < 20:
-        raise ConfigError(f"{who}: {freq:g} Hz e alto demais: o duty ficaria com menos de "
-                          f"20 degraus (maximo ~{clk / div / 20 / 1e3:.0f} kHz).")
-    dead = _dead_time(who, o.get("tempo_morto"), clk, 2 * parr if center else parr + 1) if comp else None
+    parr = _pwm_reload(who, clk, freq, carrier)
+    fvar, parr_min = None, parr
+    if o.get("freq_sinal"):
+        fs = find_out(o["freq_sinal"])
+        if fs.flat == s.flat:
+            raise ConfigError(f"{who}: o mesmo sinal nao pode ser {'a fase' if phase else 'o duty'} e a "
+                              "frequencia. Use outra saida do bloco para a frequencia.")
+        flo, fhi = _freq_range(who, o, freq)
+        _pwm_reload(who, clk, flo, carrier)              # a menor cabe no timer?
+        parr_min = _pwm_reload(who, clk, fhi, carrier)    # periodo mais curto que pode acontecer
+        fvar = dict(sig=fs, lo=flo, hi=fhi, div=1 if carrier == "dente" else 2, sub=0 if center else 1)
+    short = {"triangular": 2 * parr_min, "dente": parr_min + 1, "fase": 2 * (parr_min + 1)}[carrier]
+    dead = _dead_time(who, o.get("tempo_morto"), clk, short) if comp else None
     prev = plan.pwmtim.get(tim)
-    if prev and (prev["arr"], prev["center"]) != (parr, center):
+    key = lambda v: (v["arr"], v["center"], bool(v.get("phase")),
+                     (v["fvar"]["sig"].flat, v["fvar"]["lo"], v["fvar"]["hi"]) if v.get("fvar") else None)
+    this = dict(arr=parr, center=center)
+    if phase:
+        this["phase"] = True
+    if fvar:
+        this["fvar"] = fvar
+    if prev and key(prev) != key(this):
         o1 = next(p for p in plan.pwm if p["timer"] == tim)
-        raise ConfigError(f"{who} ({pin}): o {tim} ja esta em {o1['freq'] / 1e3:g} kHz com portadora "
-                          f"{'triangular' if prev['center'] else 'dente'}, por causa da saida {o1['sig'].name} "
-                          f"({o1['pin']}). As saidas do mesmo timer tem de ter a mesma frequencia e a mesma "
-                          "portadora: iguale as duas ou use um pino de outro timer.")
+        if bool(prev.get("phase")) != phase:
+            raise ConfigError(f"{who} ({pin}): o {tim} ja e usado por {o1['sig'].name} ({o1['pin']}), e um "
+                              "timer nao mistura PWM com fase e PWM comum. Use um pino de outro timer.")
+        kind = "" if phase else f" com portadora {'triangular' if prev['center'] else 'dente'}"
+        raise ConfigError(f"{who} ({pin}): o {tim} ja esta em {freq_text(o1)}{kind}, por causa da saida "
+                          f"{o1['sig'].name} ({o1['pin']}). As saidas do mesmo timer tem de ter a mesma "
+                          "frequencia e a mesma portadora: iguale as duas ou use um pino de outro timer.")
     first_dead = bool(dead) and not (prev and prev.get("dead"))
     if dead and not first_dead and prev["dead"]["dtg"] != dead["dtg"]:
         raise ConfigError(f"{who}: o {tim} tem um tempo morto so para todos os canais, e outra saida "
                           f"complementar dele usa {prev['dead']['s'] * 1e6:.3g} us. Use o mesmo valor.")
-    t = plan.pwmtim.setdefault(tim, dict(arr=parr, center=center))
+    t = plan.pwmtim.setdefault(tim, this)
     if dead:
         t["dead"] = dead
-    lo, hi = o.get("faixa", [0.0, board["adc_vref"] if fn == "analogica" else 1.0])
+    lo, hi = ([0.0, 180.0] if phase else
+              o.get("faixa", [0.0, board["adc_vref"] if fn == "analogica" else 1.0]))
     if float(lo) == float(hi):
         raise ConfigError(f"{who}: a faixa vai de {lo} a {hi}; os dois valores precisam ser "
                           "diferentes (o primeiro vira 0 % e o segundo 100 %).")
@@ -682,12 +757,13 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
         raise ConfigError(f"{who} ({pin}): o canal CH{ch} do {tim} ja e usado por {used_ch['who']} "
                           f"({used_ch['pin']}); cada canal tem um duty so.")
     plan.pwm.append(dict(pin=pin, sig=s, timer=tim, ch=ch, af=info["af"], lo=float(lo),
-                         hi=float(hi), fn=fn, freq=freq, npin=npin, naf=naf, dead=dead))
+                         hi=float(hi), fn=fn, freq=freq, npin=npin, naf=naf, dead=dead, fvar=fvar,
+                         step_deg=180 / (parr_min + 1) if phase else None))
     if first_dead and dead["frac"] > 0.05:
         plan.warnings.append(
             f"{who}: o tempo morto ({dead['s'] * 1e6:.3g} us) e {dead['frac'] * 100:.1f} % do periodo "
-            f"do PWM: cada saida do par fica ligada ~{dead['frac'] * 100:.1f} % do periodo a menos que "
-            "o duty pedido. Confira se precisa de tanto.")
+            f"do PWM{' na maior frequencia' if fvar else ''}: cada saida do par fica ligada "
+            f"~{dead['frac'] * 100:.1f} % do periodo a menos que o duty pedido. Confira se precisa de tanto.")
     if first_dead and dead["s"] < 100e-9:
         plan.warnings.append(
             f"{who}: tempo morto muito curto ({dead['s'] * 1e9:.0f} ns). Confira o atraso do driver e o "
@@ -697,6 +773,11 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
         if sync not in SYNC_POINTS:
             raise ConfigError(f"{who}: sincronizar '{sync}' desconhecido. Use "
                               f"{' ou '.join(SYNC_POINTS)}.")
+        if fvar:
+            raise ConfigError(f"{who}: o ADC sincronizado precisa de PWM com frequencia fixa (a tarefa dura "
+                              "um numero inteiro de periodos dele). Tire a sincronia ou fixe a frequencia.")
+        if phase:
+            raise ConfigError(f"{who}: o PWM com fase nao comanda o ADC. Tire a sincronia.")
         if not center:
             raise ConfigError(f"{who}: para sincronizar o ADC, use a portadora triangular "
                               "(com dente de serra nao ha um ponto fixo longe do chaveamento).")
@@ -704,6 +785,14 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
             raise ConfigError(f"{who} ({pin}): so um PWM pode comandar a tarefa e o ADC; "
                               f"{plan.sync['who']} ({plan.sync['pin']}) ja faz isso.")
         plan.sync = dict(timer=tim, point=sync, parr=parr, who=who, pin=pin, freq=freq)
+
+
+def freq_text(p: dict) -> str:
+    """'20 kHz' ou '80 a 150 kHz (vem de CTRL.y1)'."""
+    v = p.get("fvar")
+    if not v:
+        return f"{p['freq'] / 1e3:g} kHz"
+    return f"{v['lo'] / 1e3:g} a {v['hi'] / 1e3:g} kHz (vem de {v['sig'].name})"
 
 
 def _break_input(plan: Plan, board: dict, br, claim):

@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from p2m.generator import ConfigError  # noqa: E402
+from p2m.generator import ConfigError, freq_text  # noqa: E402
 from p2m.service import prepare  # noqa: E402
 from p2m.plecs_reader import find_cscripts  # noqa: E402
 from p2m import toolchain  # noqa: E402
@@ -68,14 +68,20 @@ def cmd_projeto(path: Path, action: str):
     for d in plan.din:
         print(f"  {d['pin']:5s} -> {d['sig'].name}   digital")
     for p in plan.pwm:
+        if p["fn"] == "pwm_fase":
+            pair = f" (+ {p['npin']})" if p.get("npin") else ""
+            dead = f", tempo morto {p['dead']['s'] * 1e6:.3g} us" if p.get("npin") else ""
+            print(f"  {p['sig'].name} -> {p['pin']:5s}   PWM com fase (graus, duty 50 %), {p['timer']} canal "
+                  f"{p['ch']}{pair}, {freq_text(p)}{dead}")
+            continue
         if p.get("npin"):
             print(f"  {p['sig'].name} -> {p['pin']:5s}   PWM complementar, {p['timer']} canal {p['ch']} "
-                  f"(+ {p['npin']}), {p['freq']/1e3:g} kHz, tempo morto {p['dead']['s'] * 1e6:.3g} us, "
+                  f"(+ {p['npin']}), {freq_text(p)}, tempo morto {p['dead']['s'] * 1e6:.3g} us, "
                   f"faixa {p['lo']:g}..{p['hi']:g}")
             continue
         kind = "tensao media (PWM + filtro RC)" if p["fn"] == "analogica" else "PWM"
         print(f"  {p['sig'].name} -> {p['pin']:5s}   {kind}, {p['timer']} canal {p['ch']}, "
-              f"{p['freq']/1e3:g} kHz, faixa {p['lo']:g}..{p['hi']:g}")
+              f"{freq_text(p)}, faixa {p['lo']:g}..{p['hi']:g}")
     for d in plan.dout:
         print(f"  {d['sig'].name} -> {d['pin']:5s}   digital")
     if plan.brk:

@@ -190,6 +190,8 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
 | saída `pwm_complementar` | braço de duas chaves no TIM1: `pino` (CHx, chave de cima) + `pino_n` (CHxN, chave de baixo) + `tempo_morto` (s, obrigatório); `faixa`, `freq_pwm`, `portadora` e `sincronizar` como no `pwm` (veja abaixo) |
+| saída `pwm_fase` | onda de 50 % cujo sinal é a **fase em graus** em relação às outras saídas `pwm_fase` do mesmo timer; no TIM1 aceita `pino_n` + `tempo_morto` (veja "Frequência e fase pelo código") |
+| `freq_sinal`, `faixa_freq` | (em qualquer saída PWM) a frequência, em Hz, vem desta saída de bloco, limitada a `[mínima, máxima]` (obrigatória); `freq_pwm` vira a frequência ao armar |
 | `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
@@ -353,6 +355,46 @@ UCC27211, módulos com HIN/LIN). Como armar liga a chave de baixo na hora (com d
 0), num conversor síncrono com o capacitor de saída já carregado ela o descarrega:
 parta com tensão de saída em zero ou suba a referência em rampa.
 
+### Frequência e fase pelo código
+
+Para conversores ressonantes (LLC), ponte completa *phase-shift* e DAB: além do duty, o código pode
+mandar na frequência e na fase do PWM.
+
+**Frequência.** Em qualquer saída PWM, escolha em *Frequência* a saída de bloco que dá o valor em Hz
+(no arquivo: `"freq_sinal": "CTRL.y1"`, `"faixa_freq": [80000, 150000]`).
+
+- A faixa é obrigatória: fora dela a placa usa o limite mais próximo. Escolha limites que o conversor
+  aguenta (num LLC, a mínima define o maior ganho).
+- `freq_pwm` é a frequência ao armar, até o primeiro cálculo (no máximo um período da tarefa).
+- Saídas do mesmo timer têm a mesma frequência, então precisam do mesmo sinal e da mesma faixa.
+- Mínimas na Nucleo: 641 Hz (triangular e fase) e 1282 Hz (dente). O período anda em passos do relógio
+  do timer (12 ns na Nucleo): a 100 kHz, degraus de 0,12 % no dente de serra e 0,24 % nos outros dois.
+- Não combina com o ADC sincronizado: lá a tarefa dura um número inteiro de períodos do PWM. Com a
+  frequência variando, filtre a medida.
+
+**Fase.** A função *PWM com fase* faz uma onda de 50 % por saída, e o sinal do bloco é a fase em graus:
+maior = mais atrasada. Vale a diferença entre as saídas; um valor negativo só inverte quem está na frente.
+
+```json
+{"sinal": "CTRL.y0.0", "funcao": "pwm_fase", "pino": "D7", "pino_n": "D11", "tempo_morto": 5e-7, "freq_pwm": 100000},
+{"sinal": "CTRL.y0.1", "funcao": "pwm_fase", "pino": "D8", "pino_n": "A3",  "tempo_morto": 5e-7, "freq_pwm": 100000}
+```
+
+- Vai de 0 a 180° entre as pernas; acima disso satura (180° menos 2 contagens do timer), sem dar a volta.
+  Passo: 180° ÷ contagens em meio período (0,43° a 100 kHz na Nucleo).
+- Todas as pernas ficam no mesmo timer: até 3 no TIM1, com pino N, tempo morto e break por hardware, ou
+  até 4 sem complementar. O timer delas não serve para PWM comum.
+- O duty é sempre 50 %. Ao armar, todas começam em fase: tensão zero entre as pernas.
+- Uma troca grande de fase num passo só desequilibra os dois meios períodos daquele instante. Com
+  transformador, limite a velocidade da fase no controle.
+
+**Como a troca é feita.** Período, duty e fase novos entram juntos, no mesmo evento do timer (bit UDIS).
+Sem isso, o timer poderia pegar o período novo com um instante de comutação antigo e, na fase, perder uma
+troca de nível: a perna ficaria invertida (180° de erro) até rearmar. `docs/teste_pwmvar.py` roda o código
+do firmware contra um modelo do timer escrito pelo manual: 300 mil trocas em instantes sorteados, nenhuma
+perna invertida e erro de fase de no máximo 1 passo; sem a trava, o mesmo teste acusa pernas invertidas.
+**Na placa ainda não foi medido** (Bancada 5).
+
 ## Macros do C-Script suportadas
 
 `InputSignal`, `OutputSignal`, `Input`, `Output`, `NumInputSignals`,
@@ -448,8 +490,10 @@ boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+runtime/p2m_pwmvar.h      frequência e fase do PWM vindas do código (as duas famílias)
 runtime/p2m_float.h       troca de double por float (forcar_float)
 cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
+docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
 ```

@@ -7,7 +7,7 @@ from pathlib import Path
 from .coder_reader import coder_bases, find_codegen_folder, read_coder_folder
 from .emitter import emit
 from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
-                        block_specs, complementary_pairs, load_board, make_plan,
+                        block_specs, complementary_pairs, freq_text, load_board, make_plan,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
 
@@ -172,16 +172,21 @@ def plan_summary(plan: Plan) -> dict:
         rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
                          desc="ligação entre blocos"))
     for p in plan.pwm:
-        if p.get("npin"):
-            dead = p["dead"]
-            desc = (f"PWM complementar, {p['timer']} CH{p['ch']} + CH{p['ch']}N em {p['npin']}, "
-                    f"{p['freq']/1e3:g} kHz, tempo morto {dead['s'] * 1e6:.3g} µs "
-                    f"({dead['frac'] * 100:.1f} % do período), faixa {p['lo']:g}..{p['hi']:g} "
-                    f"(duty da chave de cima)")
+        dead, phase = p["dead"], p["fn"] == "pwm_fase"
+        pair = (f", {p['timer']} CH{p['ch']} + CH{p['ch']}N em {p['npin']}, {freq_text(p)}, "
+                f"tempo morto {dead['s'] * 1e6:.3g} µs ({dead['frac'] * 100:.1f} % do período"
+                f"{' na maior frequência' if p['fvar'] else ''})" if p.get("npin") else
+                f", {p['timer']} CH{p['ch']}, {freq_text(p)}")
+        if phase:
+            desc = (f"PWM com fase{pair}, duty 50 %, 0 a 180° em relação às outras saídas com fase, "
+                    f"passo de {p['step_deg']:.2g}°{' na maior frequência' if p['fvar'] else ''}")
+        elif p.get("npin"):
+            desc = f"PWM complementar{pair}, faixa {p['lo']:g}..{p['hi']:g} (duty da chave de cima)"
         else:
             kind = "tensão média (PWM + RC)" if p["fn"] == "analogica" else "PWM"
-            desc = (f"{kind}, {p['timer']} CH{p['ch']}, {p['freq']/1e3:g} kHz, "
-                    f"faixa {p['lo']:g}..{p['hi']:g}")
+            desc = f"{kind}{pair}, faixa {p['lo']:g}..{p['hi']:g}"
+        if p["fvar"]:
+            desc += f"; parte em {p['freq'] / 1e3:g} kHz ao armar"
         sy = plan.sync
         if sy and sy["pin"] == p["pin"]:
             desc += (f"; comanda a tarefa e o ADC: amostra {SYNC_DESC[sy['point']]}"
@@ -238,7 +243,9 @@ def normalize_project(proj: dict, proj_dir: Path) -> dict:
     new["blocos"] = [dict(nome=name, tipo="cscript", modelo=str(model), cscript=cs.path,
                           parametros=proj.get("parametros", {}))]
     new["entradas"] = [dict(e, sinal=conv(e.get("sinal", 0), "in")) for e in proj.get("entradas", [])]
-    new["saidas"] = [dict(o, sinal=conv(o.get("sinal", 0), "out")) for o in proj.get("saidas", [])]
+    new["saidas"] = [dict(o, sinal=conv(o.get("sinal", 0), "out"),
+                          **({"freq_sinal": conv(o["freq_sinal"], "out")} if o.get("freq_sinal") else {}))
+                     for o in proj.get("saidas", [])]
     return new
 
 
