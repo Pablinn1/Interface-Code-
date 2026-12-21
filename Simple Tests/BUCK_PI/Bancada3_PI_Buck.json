@@ -1,0 +1,57 @@
+{
+  "blocos": [
+    {
+      "tipo": "cscript",
+      "modelo": "Bancada3_PI_Buck.plecs",
+      "cscript": "CTRL",
+      "nome": "CTRL",
+      "parametros": {
+        "Vref": 5,
+        "Kp": 0.01,
+        "Ki": 40,
+        "modo": 1,
+        "aw": 1,
+        "carga": 0
+      }
+    },
+    {
+      "tipo": "coder",
+      "pasta": "Bancada3_PI_Buck_codegen",
+      "nome": "PLANTA"
+    }
+  ],
+  "entradas": [
+    {
+      "sinal": "CTRL.u0",
+      "funcao": "bloco",
+      "origem": "PLANTA.vo"
+    },
+    {
+      "sinal": "PLANTA.d",
+      "funcao": "bloco",
+      "origem": "CTRL.y0.0"
+    },
+    {
+      "sinal": "PLANTA.i_carga",
+      "funcao": "bloco",
+      "origem": "CTRL.y1.0"
+    }
+  ],
+  "saidas": [
+    {
+      "sinal": "PLANTA.vo",
+      "funcao": "analogica",
+      "pino": "D7",
+      "faixa": [
+        0,
+        6.6
+      ],
+      "freq_pwm": 20000
+    }
+  ],
+  "periodo": 5e-05,
+  "placa": "nucleo_f401re",
+  "forcar_float": true,
+  "parar_se_estourar": true,
+  "saida": "build_Bancada3_PI_Buck_nucleo_f401re"
+}

@@ -1,0 +1,7 @@
+# pastas de compilacao do Coder_Gen (geradas a cada gravacao)
+build_*/
+*.elf
+*.bin
+*.map
+*.o
+*.d

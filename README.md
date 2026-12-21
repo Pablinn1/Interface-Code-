@@ -20,6 +20,9 @@ Testado na placa: Coder + C-Script juntos, e um buck médio em malha fechada
 Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
 sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
 
+**Exemplos prontos:** pasta [Simple Tests](Simple%20Tests/). Cada exemplo tem modelo, projeto
+e um README curto com o teste na placa.
+
 ## Interface
 
 **Outro computador:** siga o [INSTALACAO.md](INSTALACAO.md) (Python, compilador, OpenOCD,

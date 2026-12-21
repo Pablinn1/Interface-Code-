@@ -1,0 +1,40 @@
+{
+  "placa": "nucleo_f401re",
+  "blocos": [
+    {
+      "tipo": "cscript",
+      "modelo": "Multiplicador de Tensão.plecs",
+      "cscript": "C-Script",
+      "nome": "MULT",
+      "parametros": {
+        "k": 0.6,
+        "Vmax": 3.3
+      }
+    }
+  ],
+  "entradas": [
+    {
+      "sinal": "MULT.u0",
+      "funcao": "analogica",
+      "pino": "A0",
+      "escala": 1.0,
+      "offset": 0.0
+    }
+  ],
+  "saidas": [
+    {
+      "sinal": "MULT.y0.0",
+      "funcao": "analogica",
+      "pino": "D9",
+      "faixa": [
+        0,
+        3.3
+      ],
+      "freq_pwm": 20000
+    }
+  ],
+  "periodo": 0.0001,
+  "forcar_float": true,
+  "parar_se_estourar": true,
+  "saida": "build_Multiplicador_nucleo_f401re"
+}
