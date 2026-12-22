@@ -1,4 +1,4 @@
-# Coder_Gen em outro computador
+# Coder Studio em outro computador
 
 Guia para instalar e usar a interface num PC novo (Windows 10 ou 11).
 Tempo: uns 20 minutos, quase tudo é download.
@@ -17,22 +17,22 @@ Não precisa: STM32CubeIDE aberto, pacotes STM32Cube nem TSP da Plexim. Os arqui
 ST já vêm junto (pasta `cmsis/`).
 
 O **PLECS** só é necessário para criar ou alterar modelos (`.plecs`) e para gerar código com o
-PLECS Coder. Para gravar um projeto pronto, basta o Coder_Gen.
+PLECS Coder. Para gravar um projeto pronto, basta o Coder Studio.
 
 > **Atalho:** se o PC já tem o **PLECS com o TSP STM32** instalado na pasta padrão, compilador e
 > OpenOCD são achados sozinhos. Faça os passos 1, 2, 5 e 6.
 
 ## Passo a passo
 
-### 1. Baixar o Coder_Gen
+### 1. Baixar o Coder Studio
 No GitHub do projeto: **Code → Download ZIP** e extraia numa pasta sua (ex.:
-`Documentos\Coder_Gen`). Ou, com git: `git clone https://github.com/Pablinn1/Interface-Code-.git`.
+`Documentos\Coder Studio`). Ou, com git: `git clone https://github.com/Pablinn1/Interface-Code-.git`.
 Espaços e acentos no caminho não atrapalham.
 
 ### 2. Python e pyserial
 1. Instale o Python 3.10 ou mais novo. Na primeira tela do instalador, marque
    **"Add python.exe to PATH"**.
-2. Abra o PowerShell na pasta do Coder_Gen e rode:
+2. Abra o PowerShell na pasta do Coder Studio e rode:
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -59,7 +59,7 @@ STM32CubeProgrammer. Com a Nucleo no USB, o Gerenciador de Dispositivos deve mos
 "STMicroelectronics STLink Virtual COM Port (COMx)".
 
 ### 6. Conferir e abrir
-Na pasta do Coder_Gen:
+Na pasta do Coder Studio:
 
 ```powershell
 python plecs2mcu.py verificar
@@ -92,7 +92,7 @@ vem junto.
 
 ## Levar projetos de um PC para outro
 Copie a pasta com o projeto (`.json`) **e** o modelo (`.plecs`, ou a pasta `*_codegen` do
-Coder) juntos. Se o caminho salvo no projeto não existir no PC novo, o Coder_Gen usa o arquivo
+Coder) juntos. Se o caminho salvo no projeto não existir no PC novo, o Coder Studio usa o arquivo
 de mesmo nome que estiver ao lado do `.json`.
 
 ## Problemas comuns
@@ -104,7 +104,7 @@ de mesmo nome que estiver ao lado do `.json`.
 | "Nao achei o compilador arm-none-eabi-gcc" | passo 3, ou `gcc_bin` |
 | "Nao achei o OpenOCD" | passo 4, ou `openocd_dir` |
 | "A placa nao foi encontrada" | cabo USB de dados, driver (passo 5) |
-| "O ST-LINK esta ocupado" | feche STM32CubeIDE, CubeProgrammer, PLECS ou outra janela do Coder_Gen |
+| "O ST-LINK esta ocupado" | feche STM32CubeIDE, CubeProgrammer, PLECS ou outra janela do Coder Studio |
 | "A porta COMx esta ocupada" | feche PuTTY, PLECS ou outro programa usando a porta |
 | "Gravou, mas a placa nao esta rodando" | Blue Pill: jumper BOOT0 em 0 e RESET |
 

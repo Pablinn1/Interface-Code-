@@ -1,6 +1,8 @@
-# Coder_Gen
+# Coder Studio
 
-Por **Yan Pablo**. (Pasta e linha de comando: `plecs2mcu`.)
+![Coder Studio](docs/logo_banner.svg)
+
+Por **Yan Pablo**. (Antes chamado Coder_Gen. Pasta e linha de comando: `plecs2mcu`.)
 
 Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
 
@@ -260,7 +262,7 @@ os blocos do estado inicial, zera os sinais entre eles e liga as saídas.
 |---|---|
 | botão **Desarmar** | saídas em 0; pode armar de novo |
 | painel 1 s sem responder (cabo, PC travado, programa encerrado) | desarma (só quando foi armada pelo painel) |
-| janela do Coder_Gen fechada | desarma em uns 5 s (tolera recarregar a página) |
+| janela do Coder Studio fechada | desarma em uns 5 s (tolera recarregar a página) |
 | botão azul da Nucleo (B1, PC13), se o pino estiver livre | desarma |
 | entrada analógica fora do `limite` | **para** até reiniciar (o painel mostra a entrada e o valor) |
 | entrada de `break` ativa, com a placa armada | o **timer** desliga o PWM do TIM1 na hora (hardware); a placa **para** até reiniciar |

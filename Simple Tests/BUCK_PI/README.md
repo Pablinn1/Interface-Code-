@@ -9,7 +9,7 @@ A planta é gerada pelo PLECS Coder a partir do circuito. Os dois rodam juntos n
 |---|---|
 | `Bancada3_PI_Buck.plecs` | modelo: C-Script CTRL + subsistema PLANTA |
 | `Bancada3_PI_Buck_codegen/` | código da PLANTA gerado pelo PLECS Coder |
-| `Bancada3_PI_Buck.json` | projeto do Coder_Gen, pronto para gravar |
+| `Bancada3_PI_Buck.json` | projeto do Coder Studio, pronto para gravar |
 
 **Planta:** Vin 12 V, L 220 µH (0,1 Ω), C 220 µF (0,05 Ω), carga fixa 5 Ω.
 
@@ -34,7 +34,7 @@ Mudou a planta? Gere o código de novo: subsistema **PLANTA** → *Coder options
 Target **Generic** → **Build**. A pasta `Bancada3_PI_Buck_codegen` é atualizada.
 
 ## Na placa (Nucleo-F401RE)
-1. No Coder_Gen, abra o `.json`, clique em **Gravar** e depois em **Armar**.
+1. No Coder Studio, abra o `.json`, clique em **Gravar** e depois em **Armar**.
 2. **Multímetro:** coloque `modo` = 0 e meça o **D7** em V DC (ponta preta no GND).
    - `Vref` 5 → D7 ≈ **2,5 V**
    - `Vref` 3,3 → D7 ≈ **1,65 V**

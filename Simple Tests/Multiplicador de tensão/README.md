@@ -7,7 +7,7 @@ A placa lê uma tensão no **A0**, multiplica por **`k`** e devolve o resultado 
 | Arquivo | Para que serve |
 |---|---|
 | `Multiplicador de Tensão.plecs` | modelo do PLECS (C-Script puro) |
-| `Multiplicador de Tensão.json` | projeto do Coder_Gen, pronto para gravar |
+| `Multiplicador de Tensão.json` | projeto do Coder Studio, pronto para gravar |
 
 ## Sinais e parâmetros
 | Nome | O que é |
@@ -29,7 +29,7 @@ Montando do zero, o C-Script usa: 1 entrada, 3 saídas, *Direct feedthrough* mar
 *Sample time* `1e-4` e *Parameters* `k, Vmax`.
 
 ## Na placa (Nucleo-F401RE)
-1. No Coder_Gen, abra o `.json`, clique em **Gravar** e depois em **Armar**.
+1. No Coder Studio, abra o `.json`, clique em **Gravar** e depois em **Armar**.
 2. Ligue três resistores de 1 kΩ em série entre **3V3** e **GND**:
    `3V3 ── 1k ── X ── 1k ── Y ── 1k ── GND`
    O ponto X fica em cerca de 2,2 V e o ponto Y em cerca de 1,1 V.

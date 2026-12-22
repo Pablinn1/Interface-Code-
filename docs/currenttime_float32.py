@@ -1,4 +1,4 @@
-"""Reproduz os numeros do estudo "CurrentTime perde precisao na placa" (Coder_Gen).
+"""Reproduz os numeros do estudo "CurrentTime perde precisao na placa" (Coder Studio).
 
 No firmware (families/*/p2m_main.c), a cada passo armado:
     p2m_time = (float)(++steps) * P2M_TS;      /* steps: uint64_t; P2M_TS: constante float */

@@ -140,7 +140,7 @@ def cmd_verificar() -> int:
         except (OSError, IndexError, subprocess.SubprocessError):
             return "(nao respondeu)"
 
-    print("Coder_Gen: conferindo este computador\n")
+    print("Coder Studio: conferindo este computador\n")
     py = sys.version_info
     linha(py >= (3, 10), "Python", f"{platform.python_version()} ({sys.executable})"
           + ("" if py >= (3, 10) else "  -> precisa do 3.10 ou mais novo"))

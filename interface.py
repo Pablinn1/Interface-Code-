@@ -1,4 +1,4 @@
-"""Coder_Gen (plecs2mcu) - interface grafica.
+"""Coder Studio (plecs2mcu) - interface grafica.
 
 Abre uma janela (Edge em modo aplicativo, ou o navegador padrao) servida por um
 servidor local em 127.0.0.1. Fecha sozinho quando a janela e fechada.
@@ -89,7 +89,7 @@ import sys, tkinter as tk
 from tkinter import filedialog
 r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
 kind, init, name = sys.argv[1], sys.argv[2], sys.argv[3]
-ft = {"plecs": [("Modelo do PLECS", "*.plecs")], "json": [("Projeto Coder_Gen", "*.json")]}
+ft = {"plecs": [("Modelo do PLECS", "*.plecs")], "json": [("Projeto Coder Studio", "*.json")]}
 if kind == "save":
     p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
                                      filetypes=ft["json"], initialdir=init or None,
@@ -218,7 +218,7 @@ EXIT_AFTER = 25.0          # s sem janela ate o programa encerrar
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "Coder_Gen"
+    server_version = "CoderStudio"
 
     def log_message(self, fmt, *args):  # silencioso
         pass
@@ -493,7 +493,7 @@ def watchdog(server: ThreadingHTTPServer):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Interface do Coder_Gen")
+    ap = argparse.ArgumentParser(description="Interface do Coder Studio")
     ap.add_argument("--porta", type=int, default=0)
     ap.add_argument("--token", default="")
     ap.add_argument("--sem-janela", action="store_true")
@@ -501,7 +501,7 @@ def main():
     App.token = a.token or secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", a.porta), Handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={App.token}"
-    print(f"Coder_Gen: interface em {url}", flush=True)
+    print(f"Coder Studio: interface em {url}", flush=True)
     LINK.may_beat = App.window_ok
     if not a.sem_janela:
         App.guard = True
