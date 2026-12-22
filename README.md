@@ -16,8 +16,9 @@ O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 Fase atual: motor validado + **interface gráfica**. Placas: **Nucleo-F401RE** e
 **Blue Pill (STM32F103C8)** – gravação e painel pelo ST-LINK V2 (paralelo)
 testados na placa; controle com saídas ligadas ainda não.
-Testado na placa: Coder + C-Script juntos, e um buck médio em malha fechada
-(PI discreto + função de transferência discreta) gerado pelo Coder.
+Testado na placa: Coder + C-Script juntos, um buck médio em malha fechada
+(PI discreto + função de transferência discreta) gerado pelo Coder, e frequência, fase e duty do PWM
+vindos do código.
 
 Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
 sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
@@ -398,7 +399,19 @@ Sem isso, o timer poderia pegar o período novo com um instante de comutação a
 troca de nível: a perna ficaria invertida (180° de erro) até rearmar. `docs/teste_pwmvar.py` roda o código
 do firmware contra um modelo do timer escrito pelo manual: 300 mil trocas em instantes sorteados, nenhuma
 perna invertida e erro de fase de no máximo 1 passo; sem a trava, o mesmo teste acusa pernas invertidas.
-**Na placa ainda não foi medido** (Bancada 5).
+
+**Medido na placa** (Nucleo-F401RE, Bancada 5). A placa mede as próprias saídas com um timer livre (TIM5,
+passo de 12 ns):
+- fase pedida × medida dentro de 1 passo (0°, 45°, 120°, −60°); acima de 180° satura em 179,74° (20 kHz);
+- frequência no valor mais próximo que o timer gera (37000 → 37004 Hz) e presa à faixa
+  (300 kHz → 200 kHz, 500 Hz → 1 kHz), com a fase mantida;
+- estresse sorteando frequência, fase e duty a cada passo: 0 erros em 63.497 conferências de fase (5 min) e
+  em 29.664 de duty (portadora triangular e dente de serra);
+- tempo morto medido: 500 ns (pedido 0,5 µs); break no D12 desliga o TIM1 na hora;
+- multímetro em V~ entre as pernas, a 1 kHz: 0 V, 1,6 V e 3,1 V a 0°, 90° e 180°.
+
+A perna B aparece sempre 1 passo (12 ns) adiantada na medida; o desvio é constante e fica dentro da
+tolerância.
 
 ## Macros do C-Script suportadas
 
