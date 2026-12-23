@@ -412,13 +412,24 @@ placa imitar um conversor diante de outro controlador. Exemplo pronto:
 - **Portadora triangular ou dente de serra**, tanto faz. O duty é o tempo ligado do último pulso dividido pelo
   período médio, porque na triangular a distância entre subidas muda junto com o duty.
 - **Frequência variável (LLC):** marque *A frequência do PWM muda*. Aí vale o último período, sem média.
+- **Salto de frequência** de mais de 1,5 vez para baixo: a placa leva de 4 a 10 períodos (do PWM ou da tarefa, o que
+  for maior) para reconhecer. Até lá o duty lido não vale.
 - **Atraso:** o duty vale depois que o pulso termina, então chega até 1 período do PWM + 1 da tarefa depois.
 - **Custo:** não há interrupção por borda; a tarefa só lê os registradores.
 
-`docs/teste_pwmin.py` roda o código do firmware contra um modelo do timer, com bordas caindo no meio da leitura:
-em 14 combinações de período, portadora e canal, 400 mil leituras cada, nenhum valor fora dos últimos comandos. A
-exceção é a tarefa muito mais lenta que o PWM (25 vezes), com ele entrando e saindo de 0/100 % entre duas
-leituras: 1 em 400 mil. Só dividir os dois registradores erra 17 % das leituras no mesmo teste.
+**Medido na placa** (Nucleo, um fio do D7 ao A0; a própria placa gera e confere):
+- duty e frequência de 2,5 a 100 kHz, em 9 combinações, com 0 % e 100 %: diferença de **0 contagens** do timer
+  (12 ns); idem no sentido inverso, com um timer de 16 bits (D7);
+- duty sorteado a cada poucos períodos, com 0 % e 100 % no meio: 0 erros em 1.578.900 conferências;
+- malha fechada pelo fio (exemplo acima) contra o PLECS: até 0,008 V nos degraus de 12 para 8 V e 0,03 V na
+  partida. Um pulso menor que 0,1 µs não é visto.
+
+`docs/teste_pwmin.py` roda o código do firmware contra um modelo do timer, com bordas caindo no meio da leitura e
+duty, frequência, 0 % e 100 % sorteados. Em 16 casos e dez sorteios (64 milhões de leituras), 12 erradas, todas logo
+depois de uma parada ou salto que imita outra frequência. Só dividir os dois registradores erra 23 %. Limites:
+- tarefa muito mais lenta que o PWM (25 vezes) num timer de 16 bits: 1 leitura errada em 4 mil, se ele ficar
+  entrando e saindo de 0/100 %. No A0 e no A1 isso não acontece;
+- com frequência variável, o primeiro pulso depois de uma parada usa o período de antes dela.
 
 ### Frequência e fase pelo código
 

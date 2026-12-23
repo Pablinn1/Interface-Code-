@@ -7,7 +7,7 @@
 #include <math.h>
 
 typedef long long ll;
-enum { r_CR1, r_SMCR, r_SR, r_EGR, r_CCMR1, r_CCER, r_CNT, r_PSC, r_ARR, r_CCR1, r_CCR2, r_N };
+enum { r_CR1, r_SMCR, r_SR, r_EGR, r_CCMR1, r_CCER, r_CNT, r_PSC, r_ARR, r_CCR1, r_CCR2, r_OLD, r_N };
 typedef struct { uint32_t R[r_N]; } TIM_TypeDef;
 typedef struct { uint32_t I[1]; } GPIO_TypeDef;
 static int rd(int i);
@@ -59,6 +59,7 @@ static float p2m_u[2];
 #endif
 static const p2m_pwmin_t p2m_pwmin[] = {{&T, CH, &G, 0, 0, 0, INV, VARY, 0, 1, 0, TOP, STEP, 84.0e6f}};
 #define P2M_NUM_PWMIN 1
+#define P2M_PWMIN_LAG 0u                 /* no modelo o contador zera na propria borda */
 #define PWMIN_CLEAR(t, f) ((t)->SR &= ~(f))
 static void run(ll dt);
 #define PWMIN_WAIT() run(18)
@@ -78,6 +79,7 @@ static struct { ll t; int lv; } pend[8]; static int np;   /* bordas a caminho do
 static ll next_t; static int next_lv;                     /* proxima borda do pino (-1: so o fim do periodo) */
 static struct { ll t; int lv; } ev[4]; static int ne, ie; /* bordas do periodo */
 static ll per_a, per_b;
+static int jump_ = 300; static ll settle;               /* depois de um salto, alguns periodos para aprender */
 
 static void new_period(void)
 {
@@ -90,18 +92,30 @@ static void new_period(void)
 #endif
     }
     if (kind && duty > 0 && duty < 1) { per *= 0.98 + 0.04 * rnd(); if (per < 0.4 * PER) per = 0.4 * PER; if (per > 2.5 * PER) per = 2.5 * PER; }
+#ifdef JUMP                              /* saltos grandes de frequencia, em qualquer sentido */
+    if (jump_-- <= 0) {
+        static const double m[] = {1, 12, 0.25, 3, 6};
+        per = PER * m[(int)(5 * rnd())]; jump_ = 100 + (int)(200 * rnd()); settle = per_b + 10 * (ll)(per + STEP);
+    }
+#endif
+    ne = ie = 0;
+#ifdef CENTER                            /* triangular: o duty novo entra no vale e tambem no pico */
+    static int half; static ll whole;
+    if (!half) whole = (ll)(per + rnd());
+    ll on = (ll)(duty * whole + 0.5) / 2;                    /* metade do pulso em cada meio periodo */
+    per_a = per_b; per_b = per_a + (half ? whole - whole / 2 : whole / 2);
+    if (on > per_b - per_a) on = per_b - per_a;
+    ev[ne].t = per_a; ev[ne++].lv = half ? duty >= 1 : duty > 0;
+    ev[ne].t = half ? per_b - on : per_a + on; ev[ne++].lv = half ? duty > 0 : duty >= 1;
+    half = !half;
+#else                                    /* dente: ligado no comeco */
     ll n = (ll)(per + rnd()), on = (ll)(duty * n + 0.5);
     per_a = per_b; per_b = per_a + n;
-    ne = ie = 0;
-#ifdef CENTER                            /* triangular: ligado no comeco e no fim do periodo */
-    ev[ne].t = per_a + on / 2; ev[ne++].lv = duty >= 1;
-    ev[ne].t = per_b - (on - on / 2); ev[ne++].lv = duty > 0;
-#else                                    /* dente: ligado no comeco */
     ev[ne].t = per_a; ev[ne++].lv = duty > 0;
     ev[ne].t = per_a + on; ev[ne++].lv = duty >= 1;
 #endif
     ev[ne].t = per_b; ev[ne++].lv = -1;
-    nh++; hist[nh % H].a = per_a; hist[nh % H].b = per_b; hist[nh % H].d = (double)on / n;
+    nh++; hist[nh % H].a = per_a; hist[nh % H].b = per_b; hist[nh % H].d = duty;
 }
 static void edge_next(void)              /* prepara a proxima borda */
 {
@@ -139,8 +153,12 @@ static void run(ll dt)
 static int rd(int i)
 {
     if (now) run(1 + (ll)(5 * rnd()));
-    if (i == r_CCR1) T.R[r_SR] &= ~TIM_SR_CC1IF;     /* no timer de verdade, ler o CCR apaga o aviso */
-    if (i == r_CCR2) T.R[r_SR] &= ~TIM_SR_CC2IF;
+    if (now && (i == r_CCR1 || i == r_CCR2)) {       /* como no timer de verdade (visto na F401): ler o CCR */
+        T.R[r_OLD] = T.R[i];                         /* apaga o aviso, ate o de uma captura que chega junto */
+        run(2);                                      /* e que ainda nao aparece no valor lido */
+        T.R[r_SR] &= ~(i == r_CCR1 ? TIM_SR_CC1IF : TIM_SR_CC2IF);
+        return r_OLD;
+    }
     return i < 0 ? 0 : i;
 }
 
@@ -162,18 +180,24 @@ int main(void)
 #ifdef INGENUO                           /* sem os cuidados: so divide os dois registradores */
         ready = 1; p2m_u[0] = (float)T.R[CH == 1 ? r_CCR2 : r_CCR1] / (float)(T.R[CH == 1 ? r_CCR1 : r_CCR2] + 1u); if (p2m_u[0] > 1) p2m_u[0] = 1;
 #endif
-        if (!ready) { ready = pwmin_st[0].avg16 != 0u; continue; }   /* antes da 1a medida nao ha o que conferir */
-        /* o valor lido tem de estar entre os dutys dos ultimos periodos: quantos precisa olhar? */
-        double lo = 2, hi = -1, v = p2m_u[0], tol = kind ? 0.10 : 4.0 / PER > 0.002 ? 4.0 / PER : 0.002;
+        if (!ready) {                            /* ao ligar: os primeiros periodos sao para aprender */
+            ready = pwmin_st[0].avg16 != 0u; settle = at + 10 * (ll)(per + STEP);
+            continue;
+        }
+        if (at < settle) continue;       /* saltos de frequencia: idem */
+        /* o valor lido tem de ser o duty de um dos ultimos periodos ou, na triangular, a media de
+         * dois meios periodos vizinhos (cada pulso junta o fim de um periodo com o comeco do outro) */
+        double v = p2m_u[0], tol = kind ? 0.10 : 3.0 / per > 0.002 ? 3.0 / per : 0.002, age = -1;
         for (k = nh; k > nh - H + 2 && k > 0; k--) {
             if (hist[k % H].a > now) continue;
-            double d = hist[k % H].d;
-            if (d < lo) lo = d;
-            if (d > hi) hi = d;
-            if (v >= lo - tol && v <= hi + tol) break;
+            age = (double)(at - hist[k % H].b); if (age < 0) age = 0;
+            if (age > 1.3 * per * (kind ? 1.6 : 1.0) + 3.0 * STEP + 2 * per) { k = 0; break; }
+            if (fabs(v - hist[k % H].d) <= tol) break;
+#ifdef CENTER
+            if (fabs(v - 0.5 * (hist[k % H].d + hist[(k - 1) % H].d)) <= tol) break;
+#endif
         }
-        double age = (double)(at - hist[k % H].b); if (age < 0) age = 0;
-        if (k <= nh - H + 2 || age > 1.3 * per * (kind ? 1.6 : 1.0) + 3.0 * STEP + 2 * per) { bad++; badv = (float)v; }
+        if (k <= 0 || k <= nh - H + 2) { bad++; badv = (float)v; }
         else if (age > worst) worst = age;
         if (!(v >= 0 && v <= 1)) bad++;
     }

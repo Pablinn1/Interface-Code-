@@ -16,21 +16,28 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Uma parada que se repete igual 4 vezes seguidas e identica a um PWM mais lento: erra e volta. Com duty, 0 %,
+# 100 % e duracoes sorteados a cada poucos periodos (bem pior que um controle de verdade) acontece as vezes.
+AMBIGUOUS = 4
 CASES = [  # nome, opcoes, erros aceitos (None: tem de falhar) (contagens a 84 MHz: 3360 = 40 us)
-    ("igual_a_tarefa", {"PER": 3360, "STEP": 3360}, 0),
-    ("quase_igual", {"PER": 3347, "STEP": 3360}, 0),
-    ("PWM_mais_rapido", {"PER": 840, "STEP": 3360}, 0),
-    ("PWM_mais_lento", {"PER": 8400, "STEP": 1680}, 0),
-    ("triangular", {"PER": 3360, "STEP": 3360, "CENTER": 1}, 0),
-    ("triangular_quase", {"PER": 3347, "STEP": 3360, "CENTER": 1}, 0),
-    ("triangular_rapido", {"PER": 840, "STEP": 3360, "CENTER": 1}, 0),
-    ("triangular_lento", {"PER": 8400, "STEP": 1680, "CENTER": 1}, 0),
-    ("canal_2", {"PER": 3351, "STEP": 3360, "CH": 2}, 0),
-    ("invertido", {"PER": 3351, "STEP": 3360, "INV": 1}, 0),
-    ("timer_32_bits", {"PER": 3351, "STEP": 3360, "TOP": "4000000u"}, 0),
-    ("tarefa_lenta", {"PER": 3351, "STEP": 84000}, 40),    # entra e sai de 0/100 % varias vezes entre duas leituras
-    ("frequencia_variavel", {"PER": 3351, "STEP": 3360, "FVAR": 1}, 0),
-    ("so_duty", {"PER": 3351, "STEP": 3360, "STEADY": 1}, 0),
+    ("igual_a_tarefa", {"PER": 3360, "STEP": 3360}, AMBIGUOUS),
+    ("quase_igual", {"PER": 3347, "STEP": 3360}, AMBIGUOUS),
+    ("PWM_mais_rapido", {"PER": 840, "STEP": 3360}, AMBIGUOUS),
+    ("PWM_mais_lento", {"PER": 8400, "STEP": 1680}, AMBIGUOUS),
+    ("triangular", {"PER": 3360, "STEP": 3360, "CENTER": 1}, AMBIGUOUS),
+    ("triangular_quase", {"PER": 3347, "STEP": 3360, "CENTER": 1}, AMBIGUOUS),
+    ("triangular_rapido", {"PER": 840, "STEP": 3360, "CENTER": 1}, AMBIGUOUS),
+    ("triangular_lento", {"PER": 8400, "STEP": 1680, "CENTER": 1}, AMBIGUOUS),
+    ("canal_2", {"PER": 3351, "STEP": 3360, "CH": 2}, AMBIGUOUS),
+    ("invertido", {"PER": 3351, "STEP": 3360, "INV": 1}, AMBIGUOUS),
+    ("timer_32_bits", {"PER": 3351, "STEP": 3360, "TOP": "4000000u"}, AMBIGUOUS),
+    ("tarefa_lenta", {"PER": 3351, "STEP": 84000}, 200),    # entra e sai de 0/100 % varias vezes entre duas leituras
+    ("tarefa_lenta_32_bits", {"PER": 3351, "STEP": 84000, "TOP": "336000u"}, 200),
+    ("frequencia_variavel", {"PER": 3351, "STEP": 3360, "FVAR": 1}, AMBIGUOUS),
+    ("salto_de_frequencia", {"PER": 3351, "STEP": 3360, "JUMP": 1, "STEADY": 1}, AMBIGUOUS),
+    ("salto_triangular", {"PER": 3351, "STEP": 3360, "JUMP": 1, "STEADY": 1, "CENTER": 1}, AMBIGUOUS),
+    ("salto_variavel", {"PER": 3351, "STEP": 3360, "JUMP": 1, "STEADY": 1, "FVAR": 1}, AMBIGUOUS),
+    ("so_duty", {"PER": 3351, "STEP": 3360, "STEADY": 1}, AMBIGUOUS),
     ("sem_os_cuidados", {"PER": 3351, "STEP": 3360, "INGENUO": 1}, None),
 ]
 

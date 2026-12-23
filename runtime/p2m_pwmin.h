@@ -24,7 +24,7 @@
 #if P2M_NUM_PWMIN > 0
 
 #ifndef P2M_PWMIN_LAG
-#define P2M_PWMIN_LAG 0u        /* contagens que faltam nas duas capturas (o contador zera depois da borda) */
+#define P2M_PWMIN_LAG 2u        /* contagens que faltam nas duas capturas: o contador zera depois da borda (medido na F401) */
 #endif
 #ifndef PWMIN_CLEAR             /* docs/teste_pwmin.c troca estas duas pelo modelo do timer */
 #define PWMIN_CLEAR(t, f) ((t)->SR = ~(f))
@@ -57,38 +57,49 @@ static inline uint32_t pwmin_dist(uint32_t a, uint32_t b)
     return a > b ? a - b : b - a;
 }
 
-/* captura nova da distancia entre subidas (more: houve outras desde a ultima leitura) */
-static void pwmin_period(const p2m_pwmin_t *p, pwmin_state_t *s, uint32_t per, int more)
+/* captura nova da distancia entre subidas (more: houve outras desde a ultima leitura; gap: o sinal
+ * parecia parado, entao ela mede a parada, ou um PWM que ficou bem mais lento: neste caso repete) */
+static void pwmin_period(const p2m_pwmin_t *p, pwmin_state_t *s, uint32_t per, int more, int gap)
 {
     uint32_t avg = s->avg16 >> 4, diff;
     per += P2M_PWMIN_LAG;
     diff = pwmin_dist(per, avg);
-    if (avg && !p->vary && diff <= avg >> 7) {                 /* igual a media: so acompanha */
+    if (avg && !gap && !p->vary && diff <= avg >> 7) {         /* igual a media: so acompanha */
         s->avg16 += (uint32_t)((int32_t)((per << 4) - s->avg16) / 8);
-        s->drift -= s->drift / 8;
-    } else if (avg && (p->vary || !more) && per <= avg + (avg >> 1) + (avg >> 4)) {
-        s->drift += (int32_t)(per - avg);                      /* mudou o duty ou a frequencia? */
-        if (p->vary || (s->drift < 0 ? -s->drift : s->drift) > (int32_t)((avg >> 1) + (avg >> 3))) {
+        s->drift = more ? 0 : s->drift - s->drift / 8;         /* faltou uma captura: recomeca a soma */
+        s->seen = 0u;
+    } else {
+        /* mais de 1,5 periodo entre duas subidas: ha um periodo inteiro em 0 % ou 100 % no meio */
+        int close = avg && !gap && (p->vary || !more) && per <= avg + (avg >> 1);
+        if (pwmin_dist(per, s->other) > per >> (p->vary ? 3 : close ? 7 : 5)) {
+            s->other = per;
+            s->seen = 0u;
+        }
+        s->seen++;
+        s->drift = close ? s->drift + (int32_t)(per - avg) : 0;
+        /* perto da media: mudou o duty ou a frequencia? Longe: tempo parado, ou frequencia nova */
+        if (s->seen >= (avg ? 4u : 2u) || (close && (p->vary ||
+            (s->drift < 0 ? -s->drift : s->drift) > (int32_t)((avg >> 1) + (avg >> 3))))) {
             s->avg16 = per << 4;
             s->drift = 0;
+            s->seen = 0u;
+            if (gap) s->high = s->raw_high;                    /* nunca esteve parado: o ultimo pulso vale */
+        } else if (!close) {
+            return;
         }
-    } else {                                                   /* tempo parado, ou frequencia nova */
-        if (pwmin_dist(per, s->other) > per >> 5) s->seen = 0u;
-        s->other = per;
-        s->drift = 0;
-        if (++s->seen < (avg ? 4u : 2u)) return;
-        s->avg16 = per << 4;
     }
-    s->seen = 0u;
     s->freq = p->clk * 16.0f / (float)s->avg16;
 }
 
 /* sinal parado: vale o nivel do pino. O filtro do timer ve a borda ~0,15 us depois do pino; se ela
- * chegou bem agora, o sinal nao parou: fica como esta e a proxima leitura resolve. */
+ * chegou bem agora (com aviso ou so com o valor novo), o sinal nao parou: a proxima leitura resolve. */
 static void pwmin_stop(const p2m_pwmin_t *p, pwmin_state_t *s, uint32_t level)
 {
+    TIM_TypeDef *t = p->tim;
+    int first = p->ch == 1u;
     PWMIN_WAIT();
-    if ((p->tim->SR & (TIM_SR_CC1IF | TIM_SR_CC2IF)) || pwmin_level(p) != level) return;
+    if ((t->SR & (TIM_SR_CC1IF | TIM_SR_CC2IF)) || pwmin_level(p) != level) return;
+    if ((first ? t->CCR1 : t->CCR2) != s->raw_per || (first ? t->CCR2 : t->CCR1) != s->raw_high) return;
     s->still = 1u;
     s->high = level ? PWMIN_ALWAYS : 0u;
     s->duty = (float)level;
@@ -107,33 +118,36 @@ static void pwmin_read(void)
         uint32_t per  = first ? t->CCR1 : t->CCR2;
         uint32_t high = first ? t->CCR2 : t->CCR1;
         uint32_t cnt  = t->CNT;                  /* tempo desde a ultima subida */
-        /* ler o CCR apaga o aviso de uma captura feita bem nesse instante. Por isso contam tambem o
-         * valor novo e, para a subida, o contador ter andado menos que o periodo da tarefa (se o aviso
-         * dela ainda esta la, a subida chegou depois da leitura do CCR: fica para a proxima). */
+        /* Ler o CCR apaga o aviso de uma captura feita bem nesse instante, e o valor lido pode ainda ser o
+         * de antes. Por isso conta tambem o valor ter mudado e, para a subida, o contador ter andado
+         * menos que o periodo da tarefa (se o aviso dela ainda esta la, ela fica para a proxima). */
         uint32_t rise_if = first ? TIM_SR_CC1IF : TIM_SR_CC2IF;
-        int rise = (sr & rise_if) || per != s->raw_per ||
-                   (!(sr & TIM_SR_UIF) && cnt < s->cnt + (p->step >> 1) &&
-                    !(t->SR & (rise_if | TIM_SR_UIF)));
+        int rise = (sr & rise_if) || per != s->raw_per;
+        if (!rise && !(sr & TIM_SR_UIF) && cnt < s->cnt + (p->step >> 1) && !(t->SR & (rise_if | TIM_SR_UIF))) {
+            rise = 1;
+            per = first ? t->CCR1 : t->CCR2;
+        }
         int fall = (sr & (first ? TIM_SR_CC2IF : TIM_SR_CC1IF)) || high != s->raw_high;
-        int more = (sr & (first ? TIM_SR_CC1OF : TIM_SR_CC2OF)) != 0u;       /* mais de uma subida */
+        /* mais de uma subida: pelo aviso, ou porque passou mais tempo que o periodo capturado */
+        int more = (sr & (first ? TIM_SR_CC1OF : TIM_SR_CC2OF)) || s->cnt + p->step - cnt > per + (per >> 3);
         s->raw_per = per;
         s->raw_high = high;
         s->cnt = cnt;
         if (sr & TIM_SR_UIF) s->wrap = 1u;
+        if ((rise || fall) && (t->SR & TIM_SR_UIF)) {        /* a volta chegou junto com a borda, e antes dela */
+            PWMIN_CLEAR(t, TIM_SR_UIF);
+            s->wrap = 1u;
+        }
 
         if (s->still == 1u && !rise && !fall) {
-            uint32_t level = pwmin_level(p);
-            if ((float)level != s->duty) {       /* o nivel mudou sem aviso: a borda acabou de chegar */
-                s->still = 2u;
-                if (level) s->wrap = 0u;
-            }
+            if ((float)pwmin_level(p) != s->duty) s->still = 2u;     /* a borda acabou de chegar */
         } else {
             /* 100 % por mais tempo que a volta do contador: a descida mede qualquer coisa */
             /* entre duas subidas houve uma descida, com ou sem aviso */
             if (fall || (rise && !s->still)) s->high = (s->wrap && s->high == PWMIN_ALWAYS) ? PWMIN_ALWAYS : high;
             if (rise) {
-                if (s->wrap || (s->still && !more)) s->drift = 0;      /* mediu o tempo parado */
-                else pwmin_period(p, s, per, more);
+                if (!s->wrap) pwmin_period(p, s, per, more, s->still && !more);
+                else s->drift = 0;                   /* a captura deu a volta: nao mede nada */
                 s->wrap = 0u;
             }
             s->still = (!rise && s->still) ? 2u : 0u;

@@ -739,6 +739,8 @@ def _pwm_input(plan: Plan, board: dict, clk: float, e: dict, s: Signal, who: str
     need = 1.25 * clk / fmin                     # conta ate 1,25 periodo na menor frequencia
     full = 2 ** info.get("bits", 16) - 1
     psc = max(0, math.ceil(need / full) - 1)
+    if full > 65535:                             # 32 bits: tambem nao da a volta entre duas leituras
+        need = min(full, max(need, 4 * plan.ts * clk))
     this = dict(pin=pin, timer=info["timer"], ch=info["ch"], af=info["af"], pull=PULLS[res], res=res,
                 invert=int(bool(e.get("invertido"))),
                 vary=int(bool(e.get("freq_varia"))), psc=psc, top=min(full, math.ceil(need / (psc + 1))),
