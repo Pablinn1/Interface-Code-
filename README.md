@@ -83,6 +83,12 @@ janela com três passos:
   dele para a placa, com a mensagem no painel.
 - `CurrentTime` nesse C-Script: o próprio PLECS recusa gerar o código (opção de tempo absoluto
   do Coder).
+- **Blocos contínuos** (*State Space*, *Transfer Function*, *Integrator*): o Coder os calcula pela regra
+  de Euler (`x += período × derivada`), que erra se o período não for bem menor que a dinâmica do
+  circuito. Prefira as versões discretas; no *Discrete State Space*, com as matrizes discretizadas na
+  *Initialization* (`expm`). Medido na Nucleo, buck médio 30 V → 15 V com PI a 40 µs, contra o PLECS:
+  contínuo, até 4,5 V de erro; discreto, menos de 0,0001 V. Circuito feito de componentes não usa essa
+  regra (veja abaixo).
 
 #### Planta feita de componentes (HIL)
 
