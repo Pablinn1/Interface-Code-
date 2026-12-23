@@ -155,6 +155,18 @@ def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path]:
     return plan, out
 
 
+def fast_text(plan: Plan) -> list[tuple[str, str]]:
+    """O que o programa fez com o codigo de cada circuito: [(bloco, texto)] (so depois de gerar)."""
+    out = []
+    for name, r in plan.fast.items():
+        t = f"enxugado, mesmo resultado e bem mais rápido: {r.terms} contas" if r.changed else \
+            "ficou como o PLECS escreveu"
+        if r.changed and r.topologies > 1:
+            t += f", {r.topologies} estados das chaves"
+        out.append((name, t + (f" ({'; '.join(r.kept)})" if r.kept else "")))
+    return out
+
+
 def plan_summary(plan: Plan) -> dict:
     b = plan.board
     rows = []
@@ -214,7 +226,7 @@ def plan_summary(plan: Plan) -> dict:
     order = [plan.blocks[k].name for k in plan.order]
     return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,
-                rows=rows, warnings=list(plan.warnings), led=plan.led,
+                rows=rows, warnings=list(plan.warnings), led=plan.led, fast=fast_text(plan),
                 auto_arm=plan.auto_arm, button=plan.button,
                 brk=plan.brk["pin"] if plan.brk else None,
                 complementary=any(p.get("npin") for p in plan.pwm), uart_off=plan.uart_off)

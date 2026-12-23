@@ -281,9 +281,8 @@ function renderScopeControls() {
   L.progKey = key;
   if (changed) { L.hist = []; L.levelAuto = true; }
   const curWin = changed ? "" : $("#scWin").value;
-  /* circuito com varios pontos por periodo: janelas curtas mostram todos eles (valor < 1 periodo) */
-  const fine = info.points > 1 ? [1, 2, 5].filter(k => k < info.points && info.points % k === 0) : [];
-  const wins = [...fine.map(k => k / info.points), ...DECIMS];
+  /* circuito com varios pontos por periodo: a primeira janela mostra todos eles (valor < 1 periodo) */
+  const wins = [...(info.points > 1 ? [1 / info.points] : []), ...DECIMS];
   $("#scWin").innerHTML = wins.map(d =>
     `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(+(d * info.ts).toPrecision(6))}${d < 1 ? ", dentro do período" : ""})</option>`).join("");
   const def = DECIMS.find(d => info.n * d * info.ts >= 0.04) || 1;   /* ~40 ms: alguns ciclos de 50/60 Hz */
@@ -363,7 +362,7 @@ async function armScope() {
   const win = +$("#scWin").value, fine = win < 1;
   L.fineSeen = L.st.fine_refused;
   const r = await api("scope_arm", {
-    decim: fine ? Math.round(win * info.points) : win, fine, trig_ch: trig, level: isFinite(level) ? level : 0,
+    decim: fine ? 1 : win, fine, trig_ch: trig, level: isFinite(level) ? level : 0,
     edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
   });
   if (r.error) { toast(r.error.message); L.running = false; return; }

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m.generator import ConfigError, freq_text  # noqa: E402
-from p2m.service import prepare  # noqa: E402
+from p2m.service import fast_text, prepare  # noqa: E402
 from p2m.plecs_reader import find_cscripts  # noqa: E402
 from p2m import toolchain  # noqa: E402
 
@@ -58,6 +58,11 @@ def cmd_projeto(path: Path, action: str):
         print("Ordem    : " + " -> ".join(plan.blocks[k].name for k in plan.order))
     print(f"Placa    : {b['name']} ({b['sysclk_mhz']} MHz)")
     print(f"Periodo  : {plan.ts*1e6:g} us  ({1/plan.ts/1e3:g} kHz)")
+    for bl in plan.blocks:
+        if bl.sub > 1:
+            print(f"Pontos   : {bl.name} calculado {bl.sub} vezes por periodo, uma a cada {plan.ts/bl.sub*1e6:g} us")
+    for name, text in fast_text(plan):
+        print(f"Circuito : {name}, {text}")
     for a in plan.ain:
         lim = ""
         if a.get("lim_lo") is not None or a.get("lim_hi") is not None:

@@ -426,7 +426,7 @@ class Handler(BaseHTTPRequestHandler):
         lvl = float(req.get("level", 0.0))
         edge = 1 if req.get("edge", "subida") == "subida" else 0
         pre = max(0, int(req.get("pre", 0)))
-        fine = " 1" if req.get("fine") else ""       # decim conta pontos do circuito, nao periodos
+        fine = " 1" if req.get("fine") else ""       # todos os pontos do circuito no periodo
         self._cmd(f"S {decim} {ch} {lvl:.7g} {edge} {pre}{fine}")
         LINK.armed = True
         return dict(ok=True)

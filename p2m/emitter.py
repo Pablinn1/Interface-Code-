@@ -108,7 +108,7 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
     uclk = apb1 if ubus == "apb1" else int(c["apb2_mhz"] * 1e6)
     # osciloscopio: ate 8 sinais, buffer de ~8 KB (~0,4 s a 115200 baud)
     uvis = plan.panel_inputs()
-    scope_ch = max(1, min(len(uvis) + ny, 8))
+    scope_ch = _scope_channels(plan)
     scope_n = min(500, 8192 // (4 * scope_ch))
     tx_p, tx_n = _port_pin(uart["tx"])
     rx_p, rx_n = _port_pin(uart["rx"])
@@ -127,7 +127,9 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
         f"#define P2M_NUM_DOUT {len(plan.dout)}",
         f"#define P2M_NUM_PARAM {len(tunable_params(plan))}   /* ajustaveis pelo painel */",
-        *([f"#define P2M_POINTS {plan.points}u   /* pontos do circuito por periodo da tarefa */"]
+        *([f"#define P2M_POINTS {plan.points}u   /* pontos do circuito por periodo da tarefa */",
+           f"#define P2M_FINE_NY {sum(len(b.coder.outputs) for b in _fine_group(plan) or [])}u   /* saidas do circuito em cada ponto */",
+           f"#define P2M_FINE_NF {len(_fine_signals(plan))}u   /* destas, as que aparecem no osciloscopio */"]
           if plan.points else []),
         f"#define P2M_SCOPE_CH {scope_ch}u   /* canais do osciloscopio: u... depois y... */",
         f"#define P2M_SCOPE_N {scope_n}u    /* amostras por captura */",
@@ -378,17 +380,44 @@ def _step_block(plan: Plan, b: Block, links: dict) -> list[str]:
     return out + [f"    if ({base}_errorStatus) p2m_fault({base}_errorStatus);"]
 
 
-def _step_points(plan: Plan, group: list[Block], links: dict, record: bool) -> list[str]:
+def _groups(plan: Plan) -> list[list[Block]]:
+    """Blocos vizinhos com os mesmos pontos por periodo andam juntos, no mesmo laco."""
+    groups: list[list[Block]] = []
+    for k in plan.order:
+        b = plan.blocks[k]
+        if groups and b.sub > 1 and groups[-1][0].sub == b.sub:
+            groups[-1].append(b)
+        else:
+            groups.append([b])
+    return groups
+
+
+def _fine_group(plan: Plan) -> list[Block] | None:
+    """O laco que grava a captura fina: um so, o ultimo com o maior numero de pontos."""
+    return next((g for g in reversed(_groups(plan)) if g[0].sub > 1 and g[0].sub == plan.points), None)
+
+
+def _fine_signals(plan: Plan) -> list[tuple[int, int]]:
+    """Saidas que a captura fina guarda ponto a ponto: (posicao no registro, canal do osciloscopio)."""
+    first, group = len(plan.panel_inputs()), _fine_group(plan) or []
+    ys = [b.y_off + j for b in group for j in range(len(b.coder.outputs))]
+    return [(i, first + y) for i, y in enumerate(ys) if first + y < _scope_channels(plan)]
+
+
+def _scope_channels(plan: Plan) -> int:
+    return max(1, min(len(plan.panel_inputs()) + len(plan.y), 8))
+
+
+def _step_points(plan: Plan, group: list[Block], links: dict, fine: bool) -> list[str]:
     """Circuito calculado varias vezes por periodo.
 
     As entradas ficam paradas durante o periodo. Para o resto do programa (controle, pinos, painel)
     valem as saidas do PRIMEIRO ponto, o do inicio do periodo: e o instante em que um ADC sincronizado
-    amostraria, e o mesmo que o PLECS entrega a um bloco com o periodo da tarefa.
+    amostraria, e o mesmo que o PLECS entrega a um bloco com o periodo da tarefa. As saidas de todos os
+    pontos ficam em p2m_rec (o do laco `fine` e lido pela captura fina do osciloscopio).
     """
-    n, ind = group[0].sub, "    "
+    n = group[0].sub
     inside = {id(b) for b in group}
-    out = [f"    /* ---- {', '.join(b.name for b in group)} (PLECS Coder): {n} pontos por periodo, um a cada "
-           f"{plan.ts / n * 1e6:g} us */"]
     before, loop, keep = [], [], []
     for b in group:
         base, m, fast = b.coder.base, b.coder, set()
@@ -396,34 +425,27 @@ def _step_points(plan: Plan, group: list[Block], links: dict, record: bool) -> l
             ln = f"    p2m_u[{dst.flat}] = p2m_y[{s.flat}];   /* {s.name} -> {dst.name} */"
             if id(s.block) in inside:          # vem de outro circuito do mesmo laco: muda a cada ponto
                 fast.add(dst.flat - b.u_off)
-                loop.append(ind + ln)
+                loop.append("    " + ln)
             else:
                 before.append(ln)
         for j in range(len(m.inputs)):
-            loop.append(ind + _coder_input(b, j)) if j in fast else before.append(_coder_input(b, j))
+            loop.append("    " + _coder_input(b, j)) if j in fast else before.append(_coder_input(b, j))
         loop.append(f"        {base}_step();")
         for j, p in enumerate(m.outputs):
-            loop.append(f"        p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};")
+            loop.append(f"        *p2m_r++ = p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};")
             keep.append(b.y_off + j)
-    rep = plan.fast.get(group[0].name)
+    rec, ny, rep = "p2m_fine_rec" if fine else "p2m_rec", len(keep), plan.fast.get(group[0].name)
+    out = ["    {"] if fine else ["    {", f"    static float p2m_rec[{n * ny}];     /* saidas de cada ponto */"]
+    out += [f"    /* ---- {', '.join(b.name for b in group)} (PLECS Coder): {n} pontos por periodo, um a cada "
+            f"{plan.ts / n * 1e6:g} us */"]
     if len(group) == 1 and rep and rep.one_loop:
-        # codigo enxugado: os pontos num laco so, com o circuito nos registradores
-        b, ny = group[0], len(keep)
-        out += before + [f"    {b.coder.base}_points({n}, p2m_rec);"]
-        if record:
-            out += [f"    if (p2m_scope_fine) for (int p2m_k = 0; p2m_k < {n}; p2m_k++) {{"]
-            out += [f"        p2m_y[{y}] = p2m_rec[p2m_k * {ny} + {i}];" for i, y in enumerate(keep)]
-            out += ["        p2m_scope_point();", "    }"]
-        out += [f"    p2m_y[{y}] = p2m_rec[{i}];" for i, y in enumerate(keep)]
-        return ["    {", f"    static float p2m_rec[{n * ny}];     /* saidas de cada ponto */"] + out + [
-            f"    if ({b.coder.base}_errorStatus) p2m_fault({b.coder.base}_errorStatus);", "    }"]
-    out += before + [f"    float p2m_ini[{len(keep)}];", f"    for (int p2m_k = 0; p2m_k < {n}; p2m_k++) {{", *loop]
-    out.append("        if (p2m_k == 0) { " + " ".join(f"p2m_ini[{i}] = p2m_y[{y}];" for i, y in enumerate(keep)) + " }")
-    if record:
-        out.append("        if (p2m_scope_fine) p2m_scope_point();")
-    out += ["    }"] + [f"    p2m_y[{y}] = p2m_ini[{i}];" for i, y in enumerate(keep)]
+        # codigo enxugado: os pontos numa chamada so, com o circuito nos registradores
+        out += before + [f"    {group[0].coder.base}_points({n}, {rec});"]
+    else:
+        out += before + [f"    float *p2m_r = {rec};", f"    for (int p2m_k = 0; p2m_k < {n}; p2m_k++) {{", *loop, "    }"]
+    out += [f"    p2m_y[{y}] = {rec}[{i}];" for i, y in enumerate(keep)]
     out += [f"    if ({b.coder.base}_errorStatus) p2m_fault({b.coder.base}_errorStatus);" for b in group]
-    return ["    {"] + out + ["    }"]
+    return out + ["    }"]
 
 
 def _emit_model(plan: Plan, out: Path):
@@ -460,20 +482,17 @@ def _emit_model(plan: Plan, out: Path):
     for dst, srcsig in plan.links:
         links_by_block.setdefault(id(dst.block), []).append((dst, srcsig))
     step = []
-    groups: list[list[Block]] = []       # blocos vizinhos com os mesmos pontos por periodo andam juntos
-    for k in plan.order:
-        b = plan.blocks[k]
-        if groups and b.sub > 1 and groups[-1][0].sub == b.sub:
-            groups[-1].append(b)
-        else:
-            groups.append([b])
-    fine = [g for g in groups if g[0].sub == plan.points][-1:]     # um laco so grava a captura fina
-    for g in groups:
-        step += (_step_points(plan, g, links_by_block, any(g is f for f in fine)) if g[0].sub > 1
+    fine = _fine_group(plan)
+    for g in _groups(plan):
+        step += (_step_points(plan, g, links_by_block, bool(fine) and g[0] is fine[0]) if g[0].sub > 1
                  else _step_block(plan, g[0], links_by_block))
     if plan.points:
-        src += ["extern volatile unsigned char p2m_scope_fine;   /* 1: captura todos os pontos */",
-                "void p2m_scope_point(void);", ""]
+        sig = _fine_signals(plan) or [(0, 0)]
+        ny = sum(len(b.coder.outputs) for b in fine)
+        src += ["/* captura fina do osciloscopio: saidas do circuito em cada ponto do periodo */",
+                f"float p2m_fine_rec[{plan.points * ny}];",
+                f"const unsigned char p2m_fine_from[] = {{{', '.join(str(i) for i, _ in sig)}}};",
+                f"const unsigned char p2m_fine_ch[] = {{{', '.join(str(c) for _, c in sig)}}};", ""]
     src += ["void p2m_model_step(void)", "{", *step, "}", ""]
 
     term = []

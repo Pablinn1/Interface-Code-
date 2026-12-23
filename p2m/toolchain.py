@@ -290,8 +290,9 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
         extra = ["-fsingle-precision-constant", "-Wdouble-promotion"] \
             if src.name.startswith("cscript_") else []
         if sub and src.suffix == ".c" and MARK in src.read_text(encoding="utf-8", errors="replace")[:200]:
-            # variaveis juntas: menos enderecos para carregar; -O3: mais rapido no laco dos pontos (medido)
-            extra += ["-fno-data-sections", "-O3"]
+            # variaveis juntas: menos enderecos para carregar; -O3: mais rapido no laco dos pontos (medido);
+            # sem trocar copias por memcpy: o da biblioteca copia byte a byte
+            extra += ["-fno-data-sections", "-O3", "-fno-tree-loop-distribute-patterns"]
         return src, sub, obj, _run([tools["gcc"], *cflags, *extra, "-c", src, "-o", obj])
 
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:

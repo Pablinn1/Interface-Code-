@@ -402,7 +402,9 @@ function renderJob() {
     const fp = r.flash / (r.flash_kb * 1024) * 100, rp = r.ram / (r.ram_kb * 1024) * 100;
     h += `<div class="summary-grid">
       <div class="stat"><div class="k">Flash usada</div><div class="v">${fmt(r.flash / 1024)} KB <span class="hint">de ${r.flash_kb} KB</span></div><div class="bar"><div style="width:${Math.max(fp, 1)}%"></div></div></div>
-      <div class="stat"><div class="k">RAM usada</div><div class="v">${fmt(r.ram / 1024)} KB <span class="hint">de ${r.ram_kb} KB</span></div><div class="bar"><div style="width:${Math.max(rp, 1)}%"></div></div></div></div>`;
+      <div class="stat"><div class="k">RAM usada</div><div class="v">${fmt(r.ram / 1024)} KB <span class="hint">de ${r.ram_kb} KB</span></div><div class="bar"><div style="width:${Math.max(rp, 1)}%"></div></div></div>` +
+      ((r.summary && r.summary.fast) || []).map(([n, t]) => `<div class="stat"><div class="k">Circuito ${esc(n)}</div>` +
+        `<div class="sub">${esc(t)}</div></div>`).join("") + `</div>`;
     h += j.action === "gravar"
       ? msgBox("ok", "<b>Pronto! Gravou e a placa já ligou.</b> " + (r.summary && r.summary.auto_arm
         ? "As saídas ligam sozinhas (opção avançada do passo 2)."
