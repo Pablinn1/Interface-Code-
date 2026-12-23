@@ -2,6 +2,10 @@
 
 ![Coder Studio](docs/logo_banner.svg)
 
+> **Versão Lab** (ramo `lab`): cópia paralela para experimentar circuitos chaveados. Tem
+> configurações e pastas próprias e não mexe no Coder Studio oficial (ramo `main`). O que é só dela:
+> [circuito chaveado com vários pontos por período](#circuito-chaveado-vários-pontos-por-período).
+
 Por **Yan Pablo**. (Antes chamado Coder_Gen. Pasta e linha de comando: `plecs2mcu`.)
 
 Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
@@ -101,6 +105,29 @@ transferência. Conferido com um buck médio de 12 V para 5 V:
   anterior do segundo. Para a simulação do PLECS ficar igual à placa, ponha um *Delay* de 1 passo
   na medida que vai para o controle.
 
+#### Circuito chaveado (vários pontos por período)
+
+Para ver o chaveamento, o circuito precisa ser calculado várias vezes em cada período do PWM. Exemplo
+pronto, com o bloco **PWM em fatias** para copiar: [Buck_desenhado](Simple%20Tests/Buck_desenhado/).
+
+- **Passo do Coder = período ÷ N** (N inteiro, até 100). O programa percebe sozinho e roda o circuito N
+  vezes por período; o controle roda uma vez. Sem `periodo` no projeto, vale o do bloco mais lento.
+- As entradas do circuito ficam paradas durante o período. O controle, os pinos e o painel recebem as
+  saídas do **primeiro ponto** (início do período), como um ADC sincronizado leria. No PLECS isso é um
+  *Delay* de um período na medida.
+- **Código enxugado.** O PLECS escreve o circuito com tabelas que servem para qualquer tamanho, e procurar
+  nelas custa mais que as contas. O programa lê as tabelas no PC e grava na placa só as contas, na
+  mesma ordem: o resultado é o mesmo, bit por bit (`docs/teste_enxuga.py`). O que não bater com o formato
+  conhecido fica como o PLECS escreveu. Para desligar: `"enxugar_coder": false`.
+- **Osciloscópio dentro do período**: a primeira opção da *Janela de tempo* mostra todos os pontos. A cada
+  período a placa confere se sobra tempo; se não sobrar, cancela a captura (o controle não para) e avisa.
+- **Medido na Nucleo** (buck de 25 kHz com PI, 5 pontos): 51 µs de cálculo com o código original, que não
+  cabe no período de 40 µs, e 15 µs com o enxugado. Com 10 pontos: 27 µs e 78 % de ocupação. Contra a
+  simulação do mesmo modelo no PLECS, em degraus de carga de 1 A (duas capturas de 409 pontos): diferença
+  menor que 0,0001 A e 0,0001 V.
+- **Limite:** com carga leve (corrente chegando a zero dentro do período) a tensão média erra: 0,1 V em
+  100 Ω e 0,9 V em 1 kΩ com 10 pontos.
+
 O projeto é salvo no mesmo `.json` usado pela linha de comando. A janela é uma
 página servida só para o próprio computador (127.0.0.1, com chave de acesso).
 Pode minimizar ou cobrir a janela à vontade: o programa continua segurando a placa enquanto
@@ -183,7 +210,7 @@ Outros caminhos: `"ferramentas"` no projeto ou em `%USERPROFILE%\.plecs2mcu\inte
 Todos os blocos rodam na mesma tarefa, na ordem das ligações (quem fornece
 primeiro). Se houver laço entre blocos, a ligação que fecha o laço usa o valor
 do passo anterior (a tela avisa). O código do Coder precisa ter o mesmo período
-da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
+da tarefa, ou um que caiba nele um número inteiro de vezes (veja "Circuito chaveado"). Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 `"sinal": 0`) continuam abrindo.
 
 | Campo | Significado |
@@ -201,8 +228,9 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
-| `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco |
-| `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
+| `periodo` | período da tarefa (s); padrão: o do bloco mais lento, se o passo de cada Coder couber nele um número inteiro de vezes; senão, o do bloco Coder |
+| `enxugar_coder` | `false` = grava o código dos circuitos como o PLECS escreveu; padrão `true` |
+| `parametros` | (no bloco C-Script) valores dos parâmetros. Sem eles, valem os do próprio modelo (*Initialization*: linhas simples `nome = conta`); o que não der para ler, a tela pede |
 | `forcar_float` | troca `double` por `float` nos C-Scripts, também nos de dentro do código do Coder (o FPU do Cortex-M4 só faz `float`); padrão `true`. Não mexe num modelo do Coder gerado em `double`: aí a tela avisa |
 | `parar_se_estourar` | desliga as saídas se o cálculo não couber no período; padrão `true` |
 | `armar_ao_ligar` | liga as saídas sozinha ao energizar (HIL, uso sem PC); padrão `false`: parte desarmada |
@@ -498,6 +526,8 @@ interface.py, ui/         interface grafica (servidor local + HTML)
 p2m/service.py            funcoes comuns a interface e linha de comando
 p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
+p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
+p2m/coder_fast.py         enxuga o código dos circuitos
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
@@ -513,5 +543,7 @@ runtime/p2m_float.h       troca de double por float (forcar_float)
 cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
+docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
+docs/teste_variaveis.py   testa a leitura das variáveis do modelo
 docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
 ```

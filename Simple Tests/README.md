@@ -7,6 +7,7 @@ Exemplos simples de código do PLECS para rodar na **Nucleo-F401RE** com o
 |---|---|
 | [Multiplicador de tensão](Multiplicador%20de%20tens%C3%A3o/) | saída = `k` × entrada (divide ou dobra), em C-Script puro |
 | [BUCK_PI](BUCK_PI/) | PI em C-Script controlando um buck gerado pelo PLECS Coder, tudo na placa |
+| [Buck_desenhado](Buck_desenhado/) | buck **chaveado**, desenhado com componentes, em malha fechada: 10 pontos por período (só no Lab) |
 
 ## Como usar
 1. Abra o `.plecs` no PLECS 5 e simule, para ver o resultado esperado.
@@ -16,6 +17,6 @@ Exemplos simples de código do PLECS para rodar na **Nucleo-F401RE** com o
 Os caminhos dentro dos `.json` são relativos: a pasta funciona em qualquer computador.
 
 ## Precisa de
-- PLECS 5 (o PLECS Coder só é necessário para gerar a planta do BUCK_PI de novo);
+- PLECS 5 (o PLECS Coder só é necessário para gerar as plantas de novo);
 - Coder Studio instalado (veja o [INSTALACAO.md](../INSTALACAO.md));
 - Nucleo-F401RE e um multímetro.
