@@ -299,9 +299,16 @@ function renderBreak() {
   $("#brkBox").innerHTML = h + `<span class="note">${note}</span>`;
 }
 
+function pointsOf(ts, step) {                /* igual a _points do gerador */
+  const n = Math.round(ts / step);
+  return n >= 1 && n <= 100 && Math.abs(ts - n * step) <= 1e-6 * ts ? n : 0;
+}
+
 function defaultTs() {
-  const coder = S.blocks.find(b => b.kind === "coder" && b.ts);
-  return coder ? coder.ts : (S.blocks.find(b => b.ts) || {}).ts || null;
+  const coder = S.blocks.filter(b => b.kind === "coder" && b.ts), slow = Math.max(0, ...S.blocks.map(b => b.ts || 0));
+  /* circuito com passo menor que o do controle: vale o do controle, e o circuito roda varias vezes nele */
+  if (coder.length && coder.every(b => pointsOf(slow, b.ts))) return slow;
+  return coder.length ? coder[0].ts : slow || null;
 }
 
 function renderWiring() {
@@ -518,7 +525,9 @@ function renderValidation() {
   else if (S.valid) {
     const v = S.valid, n = v.rows.length;
     let h = msgBox("ok", `<b>Tudo certo.</b> ${v.blocks.length > 1 ? `Os blocos rodam na ordem ${esc(v.order.join(" → "))}` : "O bloco roda"} ` +
-      `a cada ${fmt(v.budget_us)} µs (${fmt(v.freq_khz)} kHz), com ${n} ligaç${n === 1 ? "ão" : "ões"}.`);
+      `a cada ${fmt(v.budget_us)} µs (${fmt(v.freq_khz)} kHz), com ${n} ligaç${n === 1 ? "ão" : "ões"}.` +
+      v.blocks.filter(b => b.points > 1).map(b => ` O circuito <b>${esc(b.name)}</b> é calculado <b>${b.points} vezes</b> ` +
+        `em cada período (um ponto a cada ${fmt(v.budget_us / b.points)} µs).`).join(""));
     if (v.warnings.length) h += msgBox("warn", "<b>Avisos:</b><ul>" + v.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>");
     box.innerHTML = h;
   } else box.innerHTML = "";

@@ -532,6 +532,12 @@ static uint32_t scope_decim = 1u, scope_div, scope_w, scope_count, scope_pre, sc
 static int32_t scope_trig = -1;
 static uint32_t scope_rising = 1u;
 static float scope_level, scope_prev;
+#ifdef P2M_POINTS
+/* captura fina: grava todos os pontos do circuito dentro do periodo, e nao so o ultimo */
+volatile unsigned char p2m_scope_fine;
+static uint32_t occ_plain_max;                 /* ocupacao maxima sem a captura fina */
+#define P2M_POINT_CYC (90u + 14u * P2M_SCOPE_CH)   /* custo de gravar um ponto, com folga */
+#endif
 
 static inline float sig_value(uint32_t k)
 {
@@ -567,6 +573,19 @@ static inline void scope_sample(void)
         scope_state = SC_DONE;
     }
 }
+
+#ifdef P2M_POINTS
+void p2m_scope_point(void) { scope_sample(); }  /* chamada depois de cada ponto do circuito */
+
+static inline void scope_task(void)
+{
+    if (!p2m_scope_fine) scope_sample();
+    else if (!armed)                            /* desarmada o circuito nao roda: mantem o tempo certo */
+        for (uint32_t k = 0; k < P2M_POINTS; k++) scope_sample();
+}
+#else
+#define scope_task() scope_sample()
+#endif
 
 /* ------------------------------------------------------------- tarefa */
 static inline void task_step(void)
@@ -621,7 +640,10 @@ static inline void task_step(void)
     uint32_t occ = TIM2->CNT;
     if (occ > occ_cnt_max) occ_cnt_max = occ;
     task_count++;
-    scope_sample();
+#ifdef P2M_POINTS
+    if (!p2m_scope_fine && occ > occ_plain_max) occ_plain_max = occ;
+#endif
+    scope_task();
 
     if (TIM2->SR & TIM_SR_UIF) {
         overruns++;
@@ -790,7 +812,8 @@ static void start_all(void)
  * Pela serial (USART) e tambem pelo ST-LINK (RTT, canal 0), ao mesmo tempo.
  * PC -> placa (uma letra + numeros, fim de linha '\n'):
  *   I  identificacao (+ #PARAM)     R  zera os maximos
- *   S decim canal nivel borda pre   arma uma captura (canal -1 = sem gatilho)
+ *   S decim canal nivel borda pre [fina]   arma uma captura (canal -1 = sem gatilho; fina = 1:
+ *       decim conta pontos do circuito dentro do periodo; se nao couber no tempo, #FINE|0)
  *   F  forca o disparo      X  cancela a captura
  *   P indice valor          muda um parametro ao vivo (responde #PARAM)
  *   A  arma (liga as saidas)    D  desarma    Z  reinicia a placa
@@ -812,6 +835,9 @@ static void send_info(void)
         if (i || P2M_NUM_UVIS) uart_putc(',');
         uart_puts(p2m_y_names[i]);
     }
+#ifdef P2M_POINTS
+    uart_putc('|'); uart_putu(P2M_POINTS);
+#endif
     uart_putc('\n');
 }
 
@@ -861,7 +887,11 @@ static void scope_send(void)
 {
     uart_puts("#SCOPE|"); uart_putu(P2M_SCOPE_N);
     uart_putc('|'); uart_putu(P2M_SCOPE_CH);
+#ifdef P2M_POINTS
+    uart_putc('|'); uart_putg(P2M_TS * (float)scope_decim / (p2m_scope_fine ? (float)P2M_POINTS : 1.0f));
+#else
     uart_putc('|'); uart_putg(P2M_TS * (float)scope_decim);
+#endif
     uart_putc('|'); uart_putu(scope_pre);
     uart_putc('\n');
     uint32_t r = scope_w;                       /* amostra mais antiga */
@@ -872,6 +902,15 @@ static void scope_send(void)
     uart_puts("\n#END\n");
     scope_state = SC_IDLE;
 }
+
+#ifdef P2M_POINTS
+static int fine_fits(void)        /* sobra tempo para gravar cada ponto? */
+{
+    float used = (float)occ_plain_max / (float)(P2M_TASK_ARR + 1u);
+    float extra = (float)(P2M_POINTS * P2M_POINT_CYC) / (P2M_TS * (float)P2M_SYSCLK_HZ);
+    return used + extra < 0.95f;
+}
+#endif
 
 static void command(char *s)
 {
@@ -893,7 +932,12 @@ static void command(char *s)
     case 'D': disarm("desarmada pelo painel"); break;
     case 'H': break;                           /* sinal de vida (t_rx ja foi atualizado) */
     case 'Z': NVIC_SystemReset(); break;
-    case 'R': calc_cyc_max = 0; occ_cnt_max = 0; break;
+    case 'R':
+        calc_cyc_max = 0; occ_cnt_max = 0;
+#ifdef P2M_POINTS
+        occ_plain_max = 0;
+#endif
+        break;
     case 'F': scope_force = 1; break;
     case 'X': scope_state = SC_IDLE; break;
     case 'S': {
@@ -902,8 +946,18 @@ static void command(char *s)
         float lvl  = strtof(p, &p);
         long edge  = strtol(p, &p, 10);
         long pre   = strtol(p, &p, 10);
+#ifdef P2M_POINTS
+        long fine  = strtol(p, &p, 10);         /* 1: decim conta pontos do circuito */
+#endif
         scope_state = SC_IDLE;
         __DMB();
+#ifdef P2M_POINTS
+        if (fine && !fine_fits()) {
+            uart_puts("#FINE|0\n");             /* gravar todos os pontos estouraria o periodo */
+            break;
+        }
+        p2m_scope_fine = fine ? 1u : 0u;
+#endif
         scope_decim = (decim < 1) ? 1u : (uint32_t)decim;
         scope_trig = (ch >= 0 && ch < (long)P2M_SCOPE_CH) ? (int32_t)ch : -1;
         scope_level = lvl;

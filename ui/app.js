@@ -249,8 +249,8 @@ function renderBlockDetail() {
     h += `<div style="margin-top:12px"><b>Parâmetros do bloco</b><table class="params">` + b.params.map((p, k) => {
       if (p.value) return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td>= ${esc(p.value.join(", "))}</td></tr>`;
       const v = b.paramVals[p.expr] ?? "";
-      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="valor (ex.: 0,01 ou [1 2 3])"></td>` +
-        `<td class="hint">vem do workspace do PLECS: informe o número</td></tr>`;
+      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" && !p.model ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="${p.model ? esc(p.model.join(" ")) : "valor (ex.: 0,01 ou [1 2 3])"}"></td>` +
+        `<td class="hint">${p.model ? "valor definido no modelo do PLECS; digite outro se quiser mudar só na placa" : "vem do workspace do PLECS: informe o número"}</td></tr>`;
     }).join("") + "</table></div>";
   }
   box.innerHTML = h + "</div>";
@@ -347,7 +347,9 @@ function renderRunSummary() {
     <div class="stat"><div class="k">Blocos (ordem)</div><div class="v" style="font-size:15px">${esc(v.order.join(" → "))}</div></div>
     <div class="stat"><div class="k">Placa</div><div class="v" style="font-size:15px">${esc(v.board)}</div></div>
     <div class="stat"><div class="k">Período</div><div class="v">${fmt(v.budget_us)} µs</div></div>
-    <div class="stat"><div class="k">Frequência da tarefa</div><div class="v">${fmt(v.freq_khz)} kHz</div></div></div>`;
+    <div class="stat"><div class="k">Frequência da tarefa</div><div class="v">${fmt(v.freq_khz)} kHz</div></div>` +
+    v.blocks.filter(b => b.points > 1).map(b => `<div class="stat"><div class="k">Pontos por período (${esc(b.name)})</div>` +
+      `<div class="v">${b.points}</div><div class="sub">um a cada ${fmt(v.budget_us / b.points)} µs</div></div>`).join("") + `</div>`;
   h += `<table class="sum">` + v.rows.map(r => r.dir === "link"
     ? `<tr><td><code>${esc(r.src)}</code></td><td class="arrow">→</td><td><code>${esc(r.sig)}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
     : r.dir === "in"

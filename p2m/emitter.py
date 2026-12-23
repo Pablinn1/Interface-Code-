@@ -4,6 +4,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from .coder_fast import speed_up
 from .coder_reader import CoderModel, read_text
 from .generator import ROOT, Block, Plan, _port_pin, tunable_params
 
@@ -34,7 +35,7 @@ def _clean(out: Path):
             shutil.rmtree(d)
 
 
-def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
+def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool, fast: bool = True):
     _clean(out)
     _emit_config(plan, out, force_float, on_overrun_stop)
     _emit_io(plan, out)
@@ -46,7 +47,9 @@ def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
             _emit_cscript(plan, b, out)
             cs_index += 1
         else:
-            _copy_coder(b.coder, out / f"blk_{b.coder.base}", force_float, copied)
+            rep = _copy_coder(b.coder, out / f"blk_{b.coder.base}", force_float, copied, fast)
+            if rep and (rep.changed or rep.kept):
+                plan.fast[b.name] = rep
     _emit_model(plan, out)
     fam = ROOT / "families" / plan.board["family"]
     for f in fam.glob("*.[ch]"):
@@ -55,15 +58,18 @@ def emit(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool):
         shutil.copy2(f, out / f.name)
 
 
-def _copy_coder(m: CoderModel, dst: Path, force_float: bool, copied: set[Path]):
+def _copy_coder(m: CoderModel, dst: Path, force_float: bool, copied: set[Path], fast: bool = True):
     """Copia o codigo do PLECS Coder. `copied`: .c ja copiados por outro bloco da mesma pasta.
 
     Os C-Scripts de dentro do subsistema (<base>_0.c...) guardam o 'double' escrito pelo usuario
     mesmo com o resto em float. Com forcar_float eles recebem p2m_float.h e, pelo nome
     cscript_*, as mesmas opcoes de compilacao dos C-Scripts lidos do .plecs. Num modelo em
     double ficam como estao: a estrutura que eles trocam com o resto e de double.
+
+    Com `fast`, a conta do circuito desenhado e escrita por extenso (coder_fast); devolve o relatorio.
     """
     dst.mkdir()
+    report = None
     single = set(m.cscript_files) if force_float and m.float_type == "float" else set()
     for f in m.c_files + m.h_files:
         if f.suffix == ".c":
@@ -75,8 +81,17 @@ def _copy_coder(m: CoderModel, dst: Path, force_float: bool, copied: set[Path]):
             (dst / f"cscript_{f.name}").write_text(
                 f'/* copiado de {f.name} por plecs2mcu (forcar_float: double -> float) */\n'
                 f'#include "p2m_float.h"\n{code}', encoding="utf-8")
+        elif fast and f.name == m.base + ".c":
+            head = next((read_text(h) for h in m.h_files if h.stem == m.base), "")
+            outs = [] if m.cscript_files else [p.cexpr for p in m.outputs]   # C-Script guarda enderecos
+            text, report = speed_up(read_text(f), m.base, outs, head)
+            if report.changed:
+                (dst / f.name).write_text(text, encoding="utf-8")
+            else:
+                shutil.copy2(f, dst / f.name)
         else:
             shutil.copy2(f, dst / f.name)
+    return report
 
 
 # --------------------------------------------------------------- config
@@ -112,6 +127,8 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
         f"#define P2M_NUM_DOUT {len(plan.dout)}",
         f"#define P2M_NUM_PARAM {len(tunable_params(plan))}   /* ajustaveis pelo painel */",
+        *([f"#define P2M_POINTS {plan.points}u   /* pontos do circuito por periodo da tarefa */"]
+          if plan.points else []),
         f"#define P2M_SCOPE_CH {scope_ch}u   /* canais do osciloscopio: u... depois y... */",
         f"#define P2M_SCOPE_N {scope_n}u    /* amostras por captura */",
         f"#define P2M_ADC_VREF {_cfloat(b['adc_vref'])}",
@@ -338,6 +355,77 @@ def _emit_cscript(plan: Plan, b: Block, out: Path):
 
 # ------------------------------------------------------ cola dos blocos
 
+def _coder_input(b: Block, j: int) -> str:
+    p, v = b.coder.inputs[j], f"p2m_u[{b.u_off + j}]"
+    if p.ctype == "bool":
+        v = f"({v} > 0.5f)"
+    elif p.ctype != "float":
+        v = f"({p.ctype})({v})"
+    return f"    {b.coder.base}_U.{p.cexpr} = {v};"
+
+
+def _step_block(plan: Plan, b: Block, links: dict) -> list[str]:
+    """Bloco que roda uma vez por periodo."""
+    out = [f"    /* ---- bloco {b.name} ({'C-Script' if b.kind == 'cscript' else 'PLECS Coder'}) */"]
+    for dst, s in links.get(id(b), []):
+        out.append(f"    p2m_u[{dst.flat}] = p2m_y[{s.flat}];   /* {s.name} -> {dst.name} */")
+    if b.kind == "cscript":
+        return out + [f"    p2m_cs{b.cs_index}_output();", f"    p2m_cs{b.cs_index}_update();"]
+    base, m = b.coder.base, b.coder
+    out += [_coder_input(b, j) for j in range(len(m.inputs))]
+    out.append(f"    {base}_step();")
+    out += [f"    p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};" for j, p in enumerate(m.outputs)]
+    return out + [f"    if ({base}_errorStatus) p2m_fault({base}_errorStatus);"]
+
+
+def _step_points(plan: Plan, group: list[Block], links: dict, record: bool) -> list[str]:
+    """Circuito calculado varias vezes por periodo.
+
+    As entradas ficam paradas durante o periodo. Para o resto do programa (controle, pinos, painel)
+    valem as saidas do PRIMEIRO ponto, o do inicio do periodo: e o instante em que um ADC sincronizado
+    amostraria, e o mesmo que o PLECS entrega a um bloco com o periodo da tarefa.
+    """
+    n, ind = group[0].sub, "    "
+    inside = {id(b) for b in group}
+    out = [f"    /* ---- {', '.join(b.name for b in group)} (PLECS Coder): {n} pontos por periodo, um a cada "
+           f"{plan.ts / n * 1e6:g} us */"]
+    before, loop, keep = [], [], []
+    for b in group:
+        base, m, fast = b.coder.base, b.coder, set()
+        for dst, s in links.get(id(b), []):
+            ln = f"    p2m_u[{dst.flat}] = p2m_y[{s.flat}];   /* {s.name} -> {dst.name} */"
+            if id(s.block) in inside:          # vem de outro circuito do mesmo laco: muda a cada ponto
+                fast.add(dst.flat - b.u_off)
+                loop.append(ind + ln)
+            else:
+                before.append(ln)
+        for j in range(len(m.inputs)):
+            loop.append(ind + _coder_input(b, j)) if j in fast else before.append(_coder_input(b, j))
+        loop.append(f"        {base}_step();")
+        for j, p in enumerate(m.outputs):
+            loop.append(f"        p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};")
+            keep.append(b.y_off + j)
+    rep = plan.fast.get(group[0].name)
+    if len(group) == 1 and rep and rep.one_loop:
+        # codigo enxugado: os pontos num laco so, com o circuito nos registradores
+        b, ny = group[0], len(keep)
+        out += before + [f"    {b.coder.base}_points({n}, p2m_rec);"]
+        if record:
+            out += [f"    if (p2m_scope_fine) for (int p2m_k = 0; p2m_k < {n}; p2m_k++) {{"]
+            out += [f"        p2m_y[{y}] = p2m_rec[p2m_k * {ny} + {i}];" for i, y in enumerate(keep)]
+            out += ["        p2m_scope_point();", "    }"]
+        out += [f"    p2m_y[{y}] = p2m_rec[{i}];" for i, y in enumerate(keep)]
+        return ["    {", f"    static float p2m_rec[{n * ny}];     /* saidas de cada ponto */"] + out + [
+            f"    if ({b.coder.base}_errorStatus) p2m_fault({b.coder.base}_errorStatus);", "    }"]
+    out += before + [f"    float p2m_ini[{len(keep)}];", f"    for (int p2m_k = 0; p2m_k < {n}; p2m_k++) {{", *loop]
+    out.append("        if (p2m_k == 0) { " + " ".join(f"p2m_ini[{i}] = p2m_y[{y}];" for i, y in enumerate(keep)) + " }")
+    if record:
+        out.append("        if (p2m_scope_fine) p2m_scope_point();")
+    out += ["    }"] + [f"    p2m_y[{y}] = p2m_ini[{i}];" for i, y in enumerate(keep)]
+    out += [f"    if ({b.coder.base}_errorStatus) p2m_fault({b.coder.base}_errorStatus);" for b in group]
+    return ["    {"] + out + ["    }"]
+
+
 def _emit_model(plan: Plan, out: Path):
     nu, ny = len(plan.u), len(plan.y)
     src = ["/* gerado por plecs2mcu: executa os blocos na ordem das ligacoes - nao edite */",
@@ -348,6 +436,8 @@ def _emit_model(plan: Plan, out: Path):
     src += ["", "void p2m_fault(const char *msg);",
             f"float p2m_u[{max(nu, 1)}];", f"float p2m_y[{max(ny, 1)}];", "float p2m_time;", ""]
     for b in plan.blocks:
+        if b.sub > 1 and b.name in plan.fast and plan.fast[b.name].one_loop:
+            src.append(f"void {b.coder.base}_points(int n, float *rec);")
         if b.kind == "cscript":
             k = b.cs_index
             src.append(f"void p2m_cs{k}_start(void); void p2m_cs{k}_output(void); "
@@ -370,27 +460,20 @@ def _emit_model(plan: Plan, out: Path):
     for dst, srcsig in plan.links:
         links_by_block.setdefault(id(dst.block), []).append((dst, srcsig))
     step = []
+    groups: list[list[Block]] = []       # blocos vizinhos com os mesmos pontos por periodo andam juntos
     for k in plan.order:
         b = plan.blocks[k]
-        step.append(f"    /* ---- bloco {b.name} ({'C-Script' if b.kind == 'cscript' else 'PLECS Coder'}) */")
-        for dst, s in links_by_block.get(id(b), []):
-            step.append(f"    p2m_u[{dst.flat}] = p2m_y[{s.flat}];   /* {s.name} -> {dst.name} */")
-        if b.kind == "cscript":
-            step.append(f"    p2m_cs{b.cs_index}_output();")
-            step.append(f"    p2m_cs{b.cs_index}_update();")
+        if groups and b.sub > 1 and groups[-1][0].sub == b.sub:
+            groups[-1].append(b)
         else:
-            base, m = b.coder.base, b.coder
-            for j, p in enumerate(m.inputs):
-                v = f"p2m_u[{b.u_off + j}]"
-                if p.ctype == "bool":
-                    v = f"({v} > 0.5f)"
-                elif p.ctype != "float":
-                    v = f"({p.ctype})({v})"
-                step.append(f"    {base}_U.{p.cexpr} = {v};")
-            step.append(f"    {base}_step();")
-            for j, p in enumerate(m.outputs):
-                step.append(f"    p2m_y[{b.y_off + j}] = (float){base}_Y.{p.cexpr};")
-            step.append(f"    if ({base}_errorStatus) p2m_fault({base}_errorStatus);")
+            groups.append([b])
+    fine = [g for g in groups if g[0].sub == plan.points][-1:]     # um laco so grava a captura fina
+    for g in groups:
+        step += (_step_points(plan, g, links_by_block, any(g is f for f in fine)) if g[0].sub > 1
+                 else _step_block(plan, g[0], links_by_block))
+    if plan.points:
+        src += ["extern volatile unsigned char p2m_scope_fine;   /* 1: captura todos os pontos */",
+                "void p2m_scope_point(void);", ""]
     src += ["void p2m_model_step(void)", "{", *step, "}", ""]
 
     term = []

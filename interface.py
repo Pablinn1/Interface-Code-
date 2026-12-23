@@ -48,8 +48,8 @@ def _finite(o):
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-WORKSPACE = Path.home() / "Documents" / "plecs2mcu"
-SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface.json"
+WORKSPACE = Path.home() / "Documents" / "plecs2mcu Lab"         # separado do Coder Studio oficial
+SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface_lab.json"
 
 
 # --------------------------------------------------------------- utilidades
@@ -426,7 +426,8 @@ class Handler(BaseHTTPRequestHandler):
         lvl = float(req.get("level", 0.0))
         edge = 1 if req.get("edge", "subida") == "subida" else 0
         pre = max(0, int(req.get("pre", 0)))
-        self._cmd(f"S {decim} {ch} {lvl:.7g} {edge} {pre}")
+        fine = " 1" if req.get("fine") else ""       # decim conta pontos do circuito, nao periodos
+        self._cmd(f"S {decim} {ch} {lvl:.7g} {edge} {pre}{fine}")
         LINK.armed = True
         return dict(ok=True)
 
@@ -501,7 +502,7 @@ def main():
     App.token = a.token or secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", a.porta), Handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={App.token}"
-    print(f"Coder Studio: interface em {url}", flush=True)
+    print(f"Coder Studio Lab: interface em {url}", flush=True)
     LINK.may_beat = App.window_ok
     if not a.sem_janela:
         App.guard = True

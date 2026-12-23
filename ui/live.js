@@ -125,6 +125,12 @@ function startPolling() {
     if (!r.error) {
       L.st = r;
       noteTele(r.tele);
+      if (L.running && L.fineSeen !== undefined && r.fine_refused > L.fineSeen) {
+        L.fineSeen = r.fine_refused; L.running = false;
+        const coarse = [...$("#scWin").options].find(o => +o.value >= 1);
+        if (coarse) $("#scWin").value = coarse.value;
+        toast("Não sobra tempo no período para gravar todos os pontos: voltei para uma amostra por período.");
+      }
       if (r.scope_seq !== L.seq) await fetchScope();
       /* captura pedida que se perdeu (byte perdido na serial, placa reiniciada): pede de novo */
       else if (L.running && !r.armed && L.st === r && Date.now() - L.armedAt > 1500) await armScope();
@@ -275,10 +281,13 @@ function renderScopeControls() {
   L.progKey = key;
   if (changed) { L.hist = []; L.levelAuto = true; }
   const curWin = changed ? "" : $("#scWin").value;
-  $("#scWin").innerHTML = DECIMS.map(d =>
-    `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(d * info.ts)})</option>`).join("");
+  /* circuito com varios pontos por periodo: janelas curtas mostram todos eles (valor < 1 periodo) */
+  const fine = info.points > 1 ? [1, 2, 5].filter(k => k < info.points && info.points % k === 0) : [];
+  const wins = [...fine.map(k => k / info.points), ...DECIMS];
+  $("#scWin").innerHTML = wins.map(d =>
+    `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(+(d * info.ts).toPrecision(6))}${d < 1 ? ", dentro do período" : ""})</option>`).join("");
   const def = DECIMS.find(d => info.n * d * info.ts >= 0.04) || 1;   /* ~40 ms: alguns ciclos de 50/60 Hz */
-  $("#scWin").value = DECIMS.includes(+curWin) ? curWin : def;
+  $("#scWin").value = wins.includes(+curWin) ? curWin : def;
   const opt = $("#scTrig").selectedOptions[0];
   const curTrig = !opt ? "" : opt.value === "-1" ? "-1" : String(names.indexOf(opt.textContent));
   $("#scTrig").innerHTML = `<option value="-1">Livre (sem gatilho)</option>` +
@@ -351,8 +360,10 @@ async function armScope() {
   if (L.levelAuto && +$("#scTrig").value >= 0) levelToMiddle(+$("#scTrig").value);
   const info = L.st.info, trig = +$("#scTrig").value, level = parseNum($("#scLevel").value);
   if (trig >= 0 && !isFinite(level)) { badNum($("#scLevel").value); stopScope(); return; }
+  const win = +$("#scWin").value, fine = win < 1;
+  L.fineSeen = L.st.fine_refused;
   const r = await api("scope_arm", {
-    decim: +$("#scWin").value, trig_ch: trig, level: isFinite(level) ? level : 0,
+    decim: fine ? Math.round(win * info.points) : win, fine, trig_ch: trig, level: isFinite(level) ? level : 0,
     edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
   });
   if (r.error) { toast(r.error.message); L.running = false; return; }

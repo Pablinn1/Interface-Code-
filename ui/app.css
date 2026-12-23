@@ -30,6 +30,7 @@ input.bad, select.bad { border-color: var(--err); background: var(--err-soft); }
 
 .top { display: flex; align-items: center; gap: 18px; padding: 8px 18px; background: #1b2a3d; color: #fff; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; white-space: nowrap; }
+.lab-tag { background: #EF9F27; color: #1d1300; border-radius: 4px; padding: 1px 7px; font-size: 11px; font-weight: 700; letter-spacing: .06em; }
 .brand-logo { display: block; }
 .brand-name { display: inline-flex; align-items: center; }
 .brand-pulse { width: 22px; height: 12px; margin: 0 2px; }

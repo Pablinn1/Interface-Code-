@@ -10,6 +10,7 @@ from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_
                         block_specs, complementary_pairs, freq_text, load_board, make_plan,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
+from .plecs_vars import evaluate
 
 
 # ------------------------------------------------------------------ placas
@@ -101,7 +102,7 @@ def describe_model(path: str | Path) -> dict:
             d["problems"].append(str(e))
         if not d["ts"]:
             d["problems"].append("o Sample time nao e um numero; informe o periodo")
-        d["params"] = [dict(expr=p, value=numeric_param(p)) for p in param_exprs(c)]
+        d["params"] = [dict(expr=p, value=numeric_param(p), model=evaluate(p, c.vars)) for p in param_exprs(c)]
         d["code"] = {k: v for k, v in c.code.items() if v and v.strip()}
         d["code_lines"] = sum(v.count("\n") + 1 for v in d["code"].values())
         out.append(d)
@@ -134,22 +135,23 @@ def describe_coder(path: str | Path, sub: str | None = None, hint: str | None = 
 
 
 def default_output(proj: dict) -> str:
-    if proj.get("saida"):
-        return proj["saida"]
+    if proj.get("saida"):             # "_lab": nao escreve por cima da pasta do Coder Studio oficial
+        return proj["saida"].rstrip("/\\") + "_lab"
     first = block_specs(proj)[0]
     if first.get("tipo", "cscript") == "coder":
         stem = Path(first["pasta"]).name.removesuffix("_codegen")
     else:
         stem = Path(first["modelo"]).stem
     stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in stem)
-    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}"
+    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}_lab"
 
 
 def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path]:
     """Valida o projeto e gera o codigo. Retorna (plano, pasta de saida)."""
     plan = make_plan(proj, proj_dir)
     out = proj_dir / default_output(proj)
-    emit(plan, out, proj.get("forcar_float", True), proj.get("parar_se_estourar", True))
+    emit(plan, out, proj.get("forcar_float", True), proj.get("parar_se_estourar", True),
+         proj.get("enxugar_coder", True))
     return plan, out
 
 
@@ -208,7 +210,7 @@ def plan_summary(plan: Plan) -> dict:
         rows.append(dict(sig="break", pin=br["pin"], dir="in",
                          desc=f"proteção por hardware: ativo em nível {br['level']} ({br['res']}) "
                               f"desliga as saídas do {br['timer']} na hora e para a placa"))
-    blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label) for bl in plan.blocks]
+    blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label, points=bl.sub) for bl in plan.blocks]
     order = [plan.blocks[k].name for k in plan.order]
     return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,

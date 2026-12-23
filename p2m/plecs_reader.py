@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .plecs_vars import evaluate, read_vars
+
 # --------------------------------------------------------------------------
 # Tokenizer / parser generico
 # --------------------------------------------------------------------------
@@ -123,6 +125,7 @@ class CScript:
     path: str                 # ex.: "F303/C-Script"
     params: dict              # Variable -> Value (setup)
     code: dict                # secao -> codigo C
+    vars: dict = field(default_factory=dict)   # variaveis do modelo que o bloco enxerga
 
     @property
     def name(self):
@@ -148,11 +151,8 @@ class CScript:
     def sample_time(self) -> float | None:
         """Periodo discreto do bloco (s). None se nao for numerico/discreto."""
         ts = self.params.get("Ts", "").strip()
-        nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", ts)
-        if not nums:
-            return None
-        v = float(nums[0])
-        return v if v > 0 else None
+        v = evaluate(ts, self.vars)            # numero, conta (1/25e3) ou variavel do modelo (T)
+        return v[0] if v and v[0] > 0 else None
 
 
 def parse_int_vector(text: str, what: str) -> list[int]:
@@ -165,7 +165,20 @@ def parse_int_vector(text: str, what: str) -> list[int]:
             "Use numeros diretos no bloco ou informe o valor no arquivo de projeto.")
 
 
-def _walk(node: Node, prefix: str, out: list):
+def _mask_vars(comp: Node, env: dict) -> dict:
+    """Subsistema com mascara tem as proprias variaveis: os parametros dela (e o que ela calcula)."""
+    own = [p for p in comp.children("Parameter") if p.get("Prompt") is not None and p.get("Variable")]
+    if not own:
+        return env
+    inner = {}
+    for p in own:
+        v = evaluate(p.get("Value", ""), env)
+        if v is not None:
+            inner[p.get("Variable")] = v[0] if len(v) == 1 else v
+    return read_vars(comp.get("MaskInit"), inner)
+
+
+def _walk(node: Node, prefix: str, out: list, env: dict):
     for comp in node.children("Component"):
         name = comp.get("Name", "?").replace("\n", " ")
         path = f"{prefix}/{name}" if prefix else name
@@ -177,9 +190,9 @@ def _walk(node: Node, prefix: str, out: list):
                     code[var] = val
                 elif var:
                     params[var] = val
-            out.append(CScript(path, params, code))
+            out.append(CScript(path, params, code, env))
         for sch in comp.children("Schematic"):
-            _walk(sch, path, out)
+            _walk(sch, path, out, _mask_vars(comp, env))
 
 
 def find_cscripts(path: str | Path) -> list[CScript]:
@@ -188,5 +201,5 @@ def find_cscripts(path: str | Path) -> list[CScript]:
     plecs = root.children("Plecs")
     for top in plecs or [root]:
         for sch in top.children("Schematic"):
-            _walk(sch, "", out)
+            _walk(sch, "", out, read_vars(top.get("InitializationCommands")))
     return out

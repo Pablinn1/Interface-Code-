@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .coder_reader import CoderModel, find_codegen_folder, read_coder_folder
+from .plecs_vars import evaluate
 from .plecs_reader import CScript, find_cscripts
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +38,7 @@ class Block:
     u_off: int = 0
     y_off: int = 0
     cs_index: int = -1              # numero do C-Script no firmware (cscript_<k>.c)
+    sub: int = 1                    # pontos por periodo: vezes que o circuito roda em cada tarefa
 
 
 @dataclass
@@ -74,6 +76,12 @@ class Plan:
     wdg: tuple = (2, 500)          # watchdog (IWDG): prescaler (PR) e recarga (RLR)
     brk: dict | None = None        # entrada de break por hardware do timer avancado (TIM1)
     uart_off: bool = False         # pinos da serial usados por outra coisa: painel so pelo ST-LINK
+    fast: dict = field(default_factory=dict)     # bloco do Coder -> relatorio do codigo enxugado
+
+    @property
+    def points(self) -> int:
+        """Pontos por periodo da captura fina (0: nenhum bloco roda mais de uma vez por periodo)."""
+        return max((b.sub for b in self.blocks if b.sub > 1), default=0)
 
     def panel_inputs(self) -> list:
         """Entradas mostradas no painel: as que vem de outro bloco repetem a saida de origem."""
@@ -197,6 +205,8 @@ def _eval_params(cs: CScript, user: dict, who: str) -> list[list[float]]:
             out.append(vals)
             continue
         vals = numeric_param(raw)
+        if vals is None:
+            vals = evaluate(raw, cs.vars)          # variavel definida no proprio modelo
         if vals is not None:
             out.append(vals)
         else:
@@ -329,6 +339,17 @@ def _fmt_duration(sec: float) -> str:
 
 # ------------------------------------------------------------------ plano
 
+MAX_POINTS = 100
+
+
+def _points(ts: float | None, step: float | None) -> int:
+    """Quantas vezes o passo `step` cabe no periodo `ts` (0 se nao for um numero inteiro)."""
+    if not ts or not step:
+        return 0
+    n = round(ts / step)
+    return n if 1 <= n <= MAX_POINTS and abs(ts - n * step) <= 1e-6 * ts else 0
+
+
 def make_plan(proj: dict, proj_dir: Path) -> Plan:
     board = load_board(proj.get("placa", "nucleo_f401re"))
     warnings: list[str] = []
@@ -349,15 +370,23 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
     if not ts:
         coder_ts = [b.ts for b in blocks if b.kind == "coder" and b.ts]
         ts = coder_ts[0] if coder_ts else next((b.ts for b in blocks if b.ts), None)
+        slow = max((b.ts for b in blocks if b.ts), default=None)
+        if coder_ts and all(_points(slow, t) for t in coder_ts):
+            ts = slow                      # o circuito roda varias vezes dentro do periodo do controle
     if not ts:
         raise ConfigError("Nao consegui ler o periodo (Sample time). Informe o periodo da tarefa.")
     for b in blocks:
-        if b.kind == "coder" and b.ts and abs(b.ts - ts) > 1e-9 * max(ts, 1e-12) + 1e-12:
-            raise ConfigError(
-                f"Bloco {b.name}: o codigo foi gerado para {b.ts * 1e6:g} us, mas a tarefa roda a "
-                f"{ts * 1e6:g} us. No PLECS, o que vale e o 'Discretization step size' em "
-                f"Coder > Coder options (nao o Sample time do subsistema); blocos discretos dentro "
-                f"dele com periodo fixo (Transfer Fcn, PID) tambem. Ajuste e gere de novo.")
+        if b.kind == "coder" and b.ts:
+            n = _points(ts, b.ts)
+            if not n:
+                raise ConfigError(
+                    f"Bloco {b.name}: o codigo foi gerado para {b.ts * 1e6:g} us, mas a tarefa roda a "
+                    f"{ts * 1e6:g} us. Os dois precisam ser iguais, ou o da tarefa um multiplo inteiro do "
+                    f"bloco (de 2 a {MAX_POINTS} vezes): ai o circuito e calculado varias vezes por periodo. "
+                    f"No PLECS, o que vale e o 'Discretization step size' em "
+                    f"Coder > Coder options (nao o Sample time do subsistema); blocos discretos dentro "
+                    f"dele com periodo fixo (Transfer Fcn, PID) tambem. Ajuste e gere de novo.")
+            b.sub = n
         if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-9 * ts:
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")
