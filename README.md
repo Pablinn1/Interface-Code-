@@ -4,7 +4,8 @@
 
 > **Versão Lab** (ramo `lab`): cópia paralela para experimentar circuitos chaveados. Tem
 > configurações e pastas próprias e não mexe no Coder Studio oficial (ramo `main`). O que é só dela:
-> [circuito chaveado com vários pontos por período](#circuito-chaveado-vários-pontos-por-período).
+> [circuito chaveado com vários pontos por período](#circuito-chaveado-vários-pontos-por-período) e
+> [entrada que mede um PWM de fora](#pwm-de-fora-hil-com-outro-controlador).
 
 Por **Yan Pablo**. (Antes chamado Coder_Gen. Pasta e linha de comando: `plecs2mcu`.)
 
@@ -226,6 +227,7 @@ da tarefa, ou um que caiba nele um número inteiro de vezes (veja "Circuito chav
 | entrada `bloco` | recebe a saída `origem` de outro bloco no mesmo período (sem pino) |
 | entrada `analogica` | ADC; o C-Script recebe `tensão_no_pino × escala + offset` (unidades reais); `limite` `[mín, máx]` (unidades reais, `null` = sem) para tudo se sair da faixa com a placa armada |
 | entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`). Botão azul da Nucleo: `PC13` (aí ele deixa de desarmar a placa) |
+| entrada `pwm` | mede um PWM de fora com um timer: `medir` `duty` (0 a 1, padrão) ou `frequencia` (Hz); `freq_min` (Hz, padrão 2000), `freq_varia`, `invertido`, `resistor` (veja "PWM de fora") |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
 | saída `pwm_complementar` | braço de duas chaves no TIM1: `pino` (CHx, chave de cima) + `pino_n` (CHxN, chave de baixo) + `tempo_morto` (s, obrigatório); `faixa`, `freq_pwm`, `portadora` e `sincronizar` como no `pwm` (veja abaixo) |
@@ -395,6 +397,29 @@ UCC27211, módulos com HIN/LIN). Como armar liga a chave de baixo na hora (com d
 0), num conversor síncrono com o capacitor de saída já carregado ela o descarrega:
 parta com tensão de saída em zero ou suba a referência em rampa.
 
+### PWM de fora (HIL com outro controlador)
+
+A função de entrada **PWM de fora** mede o duty ou a frequência de um PWM que chega num pino. Serve para a
+placa imitar um conversor diante de outro controlador. Exemplo pronto:
+[HIL_PWM_de_fora](Simple%20Tests/HIL_PWM_de_fora/).
+
+- **Pinos:** canal 1 ou 2 de um timer, e o timer fica só para isso. Na Nucleo prefira **A0 ou A1** (TIM5, 32
+  bits): não tiram nenhuma saída PWM. Duty e frequência podem vir do mesmo pino, em duas entradas.
+- **Sinal:** 0 a 3,3 V, com o GND das duas placas ligado e **sem filtro RC**. *Invertido* conta o tempo em
+  0 V (optoacoplador que inverte). O resistor interno faz o pino solto ler duty 0.
+- **0 % e 100 %:** sem bordas por mais de um período, o duty passa a ser o nível do pino (0 ou 1) e a
+  frequência vira 0. *Menor frequência*: abaixo dela o sinal conta como parado.
+- **Portadora triangular ou dente de serra**, tanto faz. O duty é o tempo ligado do último pulso dividido pelo
+  período médio, porque na triangular a distância entre subidas muda junto com o duty.
+- **Frequência variável (LLC):** marque *A frequência do PWM muda*. Aí vale o último período, sem média.
+- **Atraso:** o duty vale depois que o pulso termina, então chega até 1 período do PWM + 1 da tarefa depois.
+- **Custo:** não há interrupção por borda; a tarefa só lê os registradores.
+
+`docs/teste_pwmin.py` roda o código do firmware contra um modelo do timer, com bordas caindo no meio da leitura:
+em 14 combinações de período, portadora e canal, 400 mil leituras cada, nenhum valor fora dos últimos comandos. A
+exceção é a tarefa muito mais lenta que o PWM (25 vezes), com ele entrando e saindo de 0/100 % entre duas
+leituras: 1 em 400 mil. Só dividir os dois registradores erra 17 % das leituras no mesmo teste.
+
 ### Frequência e fase pelo código
 
 Para conversores ressonantes (LLC), ponte completa *phase-shift* e DAB: além do duty, o código pode
@@ -544,6 +569,7 @@ boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+runtime/p2m_pwmin.h       medida de um PWM de fora (as duas famílias)
 runtime/p2m_pwmvar.h      frequência e fase do PWM vindas do código (as duas famílias)
 runtime/p2m_float.h       troca de double por float (forcar_float)
 cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
@@ -551,5 +577,6 @@ INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
+docs/teste_pwmin.py       testa no PC a medida do PWM de fora (requer gcc, clang ou MATLAB)
 docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
 ```

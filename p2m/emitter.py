@@ -127,6 +127,7 @@ def _emit_config(plan: Plan, out: Path, force_float: bool, on_overrun_stop: bool
         f"#define P2M_NUM_PWM {len(plan.pwm)}", f"#define P2M_NUM_PWMTIM {len(plan.pwmtim)}",
         f"#define P2M_NUM_DOUT {len(plan.dout)}",
         f"#define P2M_NUM_PARAM {len(tunable_params(plan))}   /* ajustaveis pelo painel */",
+        *([f"#define P2M_NUM_PWMIN {len(plan.pwmin)}   /* entradas que medem um PWM de fora */"] if plan.pwmin else []),
         *([f"#define P2M_POINTS {plan.points}u   /* pontos do circuito por periodo da tarefa */",
            f"#define P2M_FINE_NY {sum(len(b.coder.outputs) for b in _fine_group(plan) or [])}u   /* saidas do circuito em cada ponto */",
            f"#define P2M_FINE_NF {len(_fine_signals(plan))}u   /* destas, as que aparecem no osciloscopio */"]
@@ -296,6 +297,13 @@ def _emit_io(plan: Plan, out: Path):
     if pwmn:     # so existe com PWM complementar (projetos sem ele ficam iguais a antes)
         io.append(arr("p2m_pwmn_t", "p2m_pwmn", pwmn, "{0}"))
     clk = plan.board["timer_clk_mhz"] * 1e6
+    flat = lambda s: s.flat if s else "P2M_PWMIN_NONE"
+    pwmin = [f"{{{q['timer']}, {q['ch']}, {pp(q['pin'])[0]}, {pp(q['pin'])[1]}, {q['af']}, {q['pull']}, {q['invert']}, {q['vary']}, "
+             f"{flat(q['duty'])}, {flat(q['frequencia'])}, {q['psc']}u, {q['top']}u, {round(plan.ts / q['tick'])}u, "
+             f"{_cfloat(1 / q['tick'])}}}  /* {q['pin']} -> "
+             f"{', '.join(x.name for x in (q['duty'], q['frequencia']) if x)} */" for q in plan.pwmin]
+    if pwmin:    # idem: so com PWM de fora
+        io.append(arr("p2m_pwmin_t", "p2m_pwmin", pwmin, "{0}"))
     fvar = [f"{{{t}, {v['fvar']['sig'].flat}, {v['fvar']['sub']}, {v['arr']}u, {_cfloat(clk / v['fvar']['div'])}, "
             f"{_cfloat(v['fvar']['lo'])}, {_cfloat(v['fvar']['hi'])}}}  /* {v['fvar']['sig'].name} (Hz) */"
             for t, v in plan.pwmtim.items() if v.get("fvar")]

@@ -7,7 +7,7 @@ from pathlib import Path
 from .coder_reader import coder_bases, find_codegen_folder, read_coder_folder
 from .emitter import emit
 from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
-                        block_specs, complementary_pairs, freq_text, load_board, make_plan,
+                        block_specs, complementary_pairs, freq_text, load_board, make_plan, pwm_in_pins,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
 from .plecs_vars import evaluate
@@ -37,6 +37,7 @@ def describe_board(board_id: str) -> dict:
                 soft[p] = reserved.pop(p)
     pwm_n, brk = b.get("pwm_out_n", {}), b.get("break_in", {})
     pairs = complementary_pairs(b)
+    meas, own = pwm_in_pins(b), b.get("pwm_in", {})
     btn = b.get("button")
     pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"]) | set(pwm_n) | set(brk) | ({btn} - {None})
 
@@ -54,6 +55,8 @@ def describe_board(board_id: str) -> dict:
             adc=b["analog_in"].get(p),
             pwm=f"{pw['timer']} CH{pw['ch']}" if pw else None,
             pwm_timer=pw["timer"] if pw else None,
+            pwm_in=f"{meas[p]['timer']} CH{meas[p]['ch']}" if p in meas else None,
+            pwm_in_free=p in own,                         # timer que nao tira nenhuma saida PWM
             pwm_n=pairs.get(p, []),                       # pinos que podem ser o CHxN deste
             n_of=f"{n['timer']} CH{n['ch']}N" if n else None,
             brk=f"{brk[p]['timer']} BKIN" if p in brk else None,
@@ -182,6 +185,12 @@ def plan_summary(plan: Plan) -> dict:
         res = {1: ", pull-up interno", 2: ", pull-down interno"}.get(d["pull"], "")
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital" + res +
                          (", invertida (pino em 0 V lê 1)" if d["invert"] else "")))
+    for q in plan.pwmin:
+        for what, name in (("duty", "duty (0 a 1)"), ("frequencia", "frequência (Hz)")):
+            if q[what]:
+                rows.append(dict(sig=q[what].name, pin=q["pin"], dir="in", desc=(
+                    f"PWM de fora: mede {name} com o {q['timer']}, de {q['fmin']:g} Hz para cima, "
+                    f"em passos de {q['tick'] * 1e9:.0f} ns, {q['res']}" + (", invertido" if q["invert"] else "") + (", frequência variável" if q["vary"] else ""))))
     for dst, src in plan.links:
         rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
                          desc="ligação entre blocos"))

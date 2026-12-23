@@ -2,7 +2,7 @@
 "use strict";
 
 const IN_FUNCS = [["nao", "Não usar (fica em 0)"], ["analogica", "Analógica (ADC)"], ["digital", "Digital (0/1)"],
-  ["bloco", "Saída de outro bloco"]];
+  ["pwm", "PWM de fora (mede duty ou frequência)"], ["bloco", "Saída de outro bloco"]];
 const OUT_FUNCS = [["nao", "Não usar"], ["pwm", "PWM (duty)"], ["pwm_complementar", "PWM complementar (braço, com tempo morto)"],
   ["pwm_fase", "PWM com fase (ponte, duty fixo de 50 %)"],
   ["analogica", "Tensão média (PWM + RC)"], ["digital", "Digital (liga/desliga)"]];
@@ -10,8 +10,12 @@ const PWM_FNS = ["pwm", "pwm_complementar", "pwm_fase", "analogica"];
 const hasN = c => c.funcao === "pwm_complementar" || c.funcao === "pwm_fase";     /* pode ter pino N */
 /* campos iguais em todas as saidas com fase: elas dividem o mesmo timer */
 const PHASE_SHARED = ["freq", "freq_sig", "fmin", "fmax", "dead"];
+/* idem nas entradas que medem o mesmo pino (duty numa, frequencia na outra) */
+const MEAS_SHARED = ["freq_min", "freq_varia", "invertido", "resistor"];
+const isMeas = c => !!c && c.funcao === "pwm";
 
-function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "", lim_lo: "", lim_hi: "" }; }
+function defIn() { return { funcao: "nao", pino: "", escala: 1, offset: 0, invertido: false, resistor: "nenhum", origem: "", lim_lo: "", lim_hi: "",
+  medir: "duty", freq_min: "", freq_varia: false }; }
 function defOut() { return { funcao: "nao", pino: "", pino_n: "", dead: 1, lo: "", hi: "", freq: 20000, portadora: "", limiar: 0.5, sincronizar: "",
   freq_sig: "", fmin: "", fmax: "" }; }
 function defBrk() { return { pino: "", ativo: "baixo", resistor: "" }; }
@@ -58,6 +62,7 @@ function pinsFor(dir, fn) {
   return S.board.pins.filter(p => {
     if (p.reserved) return false;
     if (dir === "in" && fn === "analogica") return p.adc !== null && p.adc !== undefined;
+    if (dir === "in" && fn === "pwm") return !!p.pwm_in;
     if (dir === "out" && fn === "pwm_complementar") return p.pwm && (p.pwm_n || []).length && p.pwm_timer !== S.board.task_timer;
     if (dir === "out" && PWM_FNS.includes(fn)) return p.pwm && p.pwm_timer !== S.board.task_timer;
     return !(dir === "out" && p.button);
@@ -66,7 +71,8 @@ function pinsFor(dir, fn) {
 
 function usedPins() {
   const m = {};
-  for (const [k, c] of Object.entries(S.inCfg)) if (c.funcao !== "nao" && c.funcao !== "bloco" && c.pino) m[c.pino] = { who: dispOfKey(k), key: k, dir: "in" };
+  for (const [k, c] of Object.entries(S.inCfg)) if (c.funcao !== "nao" && c.funcao !== "bloco" && c.pino)
+    m[c.pino] = { who: (m[c.pino] ? m[c.pino].who + ", " : "") + dispOfKey(k), key: k, dir: "in" };
   for (const [k, c] of Object.entries(S.outCfg)) {
     if (c.funcao === "nao") continue;
     if (c.pino) m[c.pino] = { who: dispOfKey(k), key: k, dir: "out" };
@@ -79,6 +85,8 @@ function usedPins() {
 function pinExtra(p, dir, fn) {
   const uart = p.uart ? ` — ${p.uart}: usar desliga a serial (painel só pelo ST-LINK)` : "";
   if (dir === "in" && fn === "analogica") return ` — ADC canal ${p.adc}` + uart;
+  if (dir === "in" && fn === "pwm") return ` — ${p.pwm_in}` + (p.pwm_in_free ? " (não tira nenhuma saída PWM)"
+    : ` (tira as saídas PWM do ${p.pwm_in.split(" ")[0]})`) + uart;
   if (dir === "out" && fn === "pwm_complementar") return ` — ${p.pwm} (N em ${p.pwm_n.join(" ou ")})` + uart;
   if (dir === "out" && fn === "pwm_fase") return ` — ${p.pwm}${(p.pwm_n || []).length ? ` (N em ${p.pwm_n.join(" ou ")})` : ""}` + uart;
   if (dir === "out" && PWM_FNS.includes(fn)) return ` — ${p.pwm}` + uart;
@@ -120,7 +128,7 @@ function pinSelect(dir, key, cfg, used) {
   if (cfg.pino && !valid) h += `<option value="${cfg.pino}" selected>${cfg.pino} (não serve para esta função)</option>`;
   for (const p of pins) {
     const u = used[p.pin];
-    const busy = u && u.key !== key;
+    const busy = u && u.key !== key && !(dir === "in" && isMeas(cfg) && isMeas(S.inCfg[u.key]));   /* duty e frequencia: mesmo pino */
     h += `<option value="${p.pin}"${cfg.pino === p.pin ? " selected" : ""}${busy ? " disabled" : ""}>` +
       esc(pinLabel(p) + pinExtra(p, dir, cfg.funcao) + (busy ? ` — em uso por ${u.who}` : "")) + "</option>";
   }
@@ -150,6 +158,17 @@ function inOpts(key, c) {
       numField("in", key, "lim_hi", "Proteção: para acima de", c.lim_hi, "sem limite") +
       `<span class="note">O bloco recebe <b>tensão × escala + offset</b>. Faixa do pino: 0 a ${S.board.vref} V.` +
       ` Com a placa armada, um valor fora da proteção (já em unidades reais) desliga tudo até reiniciar.</span>`;
+  }
+  if (c.funcao === "pwm") {
+    const sel = (k, list, val) => `<select data-dir="in" data-sig="${esc(key)}" data-k="${k}">` + list.map(([v, l]) =>
+      `<option value="${v}"${val === v ? " selected" : ""}>${l}</option>`).join("") + "</select>";
+    return `<label class="field"><span>Medir</span>` + sel("medir", [["duty", "Duty (0 a 1)"], ["frequencia", "Frequência (Hz)"]], c.medir) + "</label>" +
+      numField("in", key, "freq_min", "Menor frequência (Hz)", c.freq_min, 2000) +
+      `<label class="field"><span>Resistor interno</span>` + sel("resistor", [["nenhum", "Nenhum"], ["pull-up", "Pull-up"], ["pull-down", "Pull-down"]], c.resistor) + "</label>" +
+      `<label class="check"><input type="checkbox" data-dir="in" data-sig="${esc(key)}" data-k="invertido"${c.invertido ? " checked" : ""}> Invertido (conta o tempo em 0 V)</label>` +
+      `<label class="check"><input type="checkbox" data-dir="in" data-sig="${esc(key)}" data-k="freq_varia"${c.freq_varia ? " checked" : ""}> A frequência do PWM muda (ex.: LLC)</label>` +
+      `<span class="note">Lê o PWM de outro controlador, período por período: não use filtro RC. O sinal tem de ser de 0 a ${S.board.vref} V, ` +
+      `com o GND das duas placas ligado. Sem PWM no pino, o duty vira 0 ou 1, conforme o nível. Abaixo da menor frequência ele conta como parado.</span>`;
   }
   if (c.funcao === "digital") {
     const btn = (S.board.pins.find(p => p.pin === c.pino) || {}).button;
@@ -349,6 +368,15 @@ function onWiringChange(e) {
   }
   cfg[k] = v;
   if (k === "funcao" && v !== "nao" && v !== "bloco" && cfg.pino && !pinsFor(dir, v).some(p => p.pin === cfg.pino)) cfg.pino = "";
+  if (dir === "in" && isMeas(cfg)) {
+    /* pino solto deve ler duty 0 */
+    if (k === "funcao" && cfg.resistor === "nenhum") cfg.resistor = cfg.invertido ? "pull-up" : "pull-down";
+    if (k === "invertido" && cfg.resistor === (v ? "pull-down" : "pull-up")) cfg.resistor = v ? "pull-up" : "pull-down";
+    const same = Object.entries(S.inCfg).filter(([o, c]) => o !== key && isMeas(c) && c.pino && c.pino === cfg.pino).map(([, c]) => c);
+    if (k === "pino" && same.length) for (const f of MEAS_SHARED) cfg[f] = same[0][f];
+    else for (const c of same) for (const f of MEAS_SHARED) c[f] = cfg[f];
+    if (k === "pino" && same.length && same[0].medir === cfg.medir) cfg.medir = cfg.medir === "duty" ? "frequencia" : "duty";
+  }
   if (dir === "out" && k === "freq_sig" && v) cfg.sincronizar = "";      /* o ADC sincronizado pede frequencia fixa */
   if (dir === "out" && hasN(cfg)) {
     /* pino N: o primeiro livre que serve para o pino principal escolhido (com fase, pode ficar sem) */
@@ -408,7 +436,10 @@ function buildProject() {
         if (c.lim_lo !== "" || c.lim_hi !== "")
           e.limite = [c.lim_lo === "" ? null : c.lim_lo, c.lim_hi === "" ? null : c.lim_hi];
       }
-      else { e.invertido = !!c.invertido; e.resistor = c.resistor; }
+      else {
+        e.invertido = !!c.invertido; e.resistor = c.resistor;
+        if (c.funcao === "pwm") { e.medir = c.medir; if (c.freq_min !== "") e.freq_min = c.freq_min; if (c.freq_varia) e.freq_varia = true; }
+      }
     }
     proj.entradas.push(e);
   }
@@ -455,7 +486,9 @@ function applyIo(proj) {
   for (const e of proj.entradas || []) {
     const c = S.inCfg[e.sinal]; if (!c) continue;
     Object.assign(c, { funcao: e.funcao || "analogica", pino: pinIn(e.pino), origem: e.origem || "",
-      escala: e.escala ?? 1, offset: e.offset ?? 0, invertido: !!e.invertido, resistor: e.resistor || "nenhum",
+      escala: e.escala ?? 1, offset: e.offset ?? 0, invertido: !!e.invertido,
+      resistor: e.resistor || (e.funcao !== "pwm" ? "nenhum" : e.invertido ? "pull-up" : "pull-down"),
+      medir: e.medir || "duty", freq_min: e.freq_min ?? "", freq_varia: !!e.freq_varia,
       lim_lo: e.limite && e.limite[0] !== null ? e.limite[0] : "", lim_hi: e.limite && e.limite[1] !== null ? e.limite[1] : "" });
   }
   const seen = {}, dropped = [];

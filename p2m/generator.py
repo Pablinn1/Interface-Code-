@@ -62,6 +62,7 @@ class Plan:
     label: str = ""
     ain: list = field(default_factory=list)
     din: list = field(default_factory=list)
+    pwmin: list = field(default_factory=list)    # PWM de fora medido por um timer
     pwm: list = field(default_factory=list)
     pwmtim: dict = field(default_factory=dict)   # nome -> {arr, center, phase, fvar, dead}
     dout: list = field(default_factory=list)
@@ -457,8 +458,11 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             fed[s.flat] = f"a saida {src.name}"
             continue
         pin = _pin_name(board, e["pino"])
-        claim(pin, who)
         fed[s.flat] = f"o pino {pin}"
+        if fn == "pwm":
+            _pwm_input(plan, board, clk, e, s, who, pin, claim)
+            continue
+        claim(pin, who)
         if fn == "analogica":
             if pin not in board["analog_in"]:
                 ok = ", ".join(board["analog_in"])
@@ -475,7 +479,7 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             pull = PULLS[res]
             plan.din.append(dict(pin=pin, sig=s, invert=int(bool(e.get("invertido"))), pull=pull))
         else:
-            raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use analogica, digital ou bloco).")
+            raise ConfigError(f"{who}: funcao '{fn}' desconhecida (use analogica, digital, pwm ou bloco).")
     if len(plan.ain) > 4:
         raise ConfigError("A placa le no maximo 4 entradas analogicas sincronizadas "
                           "(grupo injetado do ADC). Reduza para 4.")
@@ -689,6 +693,74 @@ def _check_phase(plan: Plan):
             "saida do mesmo timer. Assim ele e uma onda quadrada de 50 % e o valor da fase nao muda nada.")
 
 
+PWM_MEASURES = {"duty": "duty (0 a 1)", "frequencia": "frequencia (Hz)"}
+PWM_IN_FMIN = 2000.0           # menor frequencia esperada, se o projeto nao disser
+
+
+def pwm_in_pins(board: dict) -> dict[str, dict]:
+    """Pinos que medem um PWM de fora: canal 1 ou 2 de um timer que nao seja o da tarefa."""
+    out = dict(board.get("pwm_in", {}))          # primeiro os timers que nao fazem falta as saidas
+    out.update({p: v for p, v in board["pwm_out"].items()
+                if v["ch"] <= 2 and v["timer"] != board["task_timer"]})
+    return out
+
+
+def _conn(board: dict, pin: str) -> str:
+    """Nome impresso na placa (A0), se houver."""
+    return next((c for c, p in board.get("connectors", {}).items() if p == pin), pin)
+
+
+def _spare_text(board: dict, text: str, busy: set) -> str:
+    """', <text> PA0 ou PA1 (TIM5)' com os pinos de medida num timer que nenhuma saida usa."""
+    free = [(p, v["timer"]) for p, v in board.get("pwm_in", {}).items() if v["timer"] not in busy]
+    return f", {text} {' ou '.join(_conn(board, p) for p, _ in free)} ({free[0][1]}, livre)" if free else ""
+
+
+def _pwm_input(plan: Plan, board: dict, clk: float, e: dict, s: Signal, who: str, pin: str, claim):
+    """Entrada que mede um PWM de fora. O timer do pino mede sozinho e fica so para isso."""
+    pins = pwm_in_pins(board)
+    if pin not in pins:
+        raise ConfigError(f"{who}: {pin} nao mede PWM (precisa ser o canal 1 ou 2 de um timer). "
+                          f"Pinos que medem: {', '.join(_conn(board, p) for p in pins)}.")
+    info, what = pins[pin], e.get("medir") or "duty"
+    if what not in PWM_MEASURES:
+        raise ConfigError(f"{who}: medir '{what}' desconhecido. Use {' ou '.join(PWM_MEASURES)}.")
+    res = e.get("resistor") or ("pull-up" if e.get("invertido") else "pull-down")
+    if res not in PULLS:
+        raise ConfigError(f"{who}: resistor '{res}' desconhecido. Use nenhum, pull-up ou pull-down.")
+    raw = e.get("freq_min")
+    try:
+        fmin = PWM_IN_FMIN if raw in (None, "") else float(raw)
+    except (TypeError, ValueError):
+        fmin = float("nan")
+    if not (math.isfinite(fmin) and 1 <= fmin <= clk / 200):
+        raise ConfigError(f"{who}: menor frequencia do PWM invalida ({raw}). Informe em Hz, de 1 a "
+                          f"{clk / 200:g} (ex.: 2000).")
+    need = 1.25 * clk / fmin                     # conta ate 1,25 periodo na menor frequencia
+    full = 2 ** info.get("bits", 16) - 1
+    psc = max(0, math.ceil(need / full) - 1)
+    this = dict(pin=pin, timer=info["timer"], ch=info["ch"], af=info["af"], pull=PULLS[res], res=res,
+                invert=int(bool(e.get("invertido"))),
+                vary=int(bool(e.get("freq_varia"))), psc=psc, top=min(full, math.ceil(need / (psc + 1))),
+                fmin=fmin, tick=(psc + 1) / clk, duty=None, frequencia=None)
+    prev = next((q for q in plan.pwmin if q["timer"] == info["timer"]), None)
+    if prev and prev["pin"] != pin:
+        raise ConfigError(f"{who} ({pin}): o {info['timer']} ja mede o PWM do pino {_conn(board, prev['pin'])}, e cada timer "
+                          "mede um pino so. Use um pino de outro timer" +
+                          _spare_text(board, "por exemplo", {q["timer"] for q in plan.pwmin}) + ".")
+    if prev is None:
+        claim(pin, who)
+        plan.pwmin.append(this)
+        prev = this
+    elif prev[what]:
+        raise ConfigError(f"{who}: {prev[what].name} ja recebe a mesma medida do pino {pin}. Ligue as duas "
+                          "dentro do bloco.")
+    elif any(prev[k] != this[k] for k in ("pull", "invert", "vary", "psc", "top")):
+        raise ConfigError(f"{who}: duty e frequencia do mesmo pino ({pin}) precisam ter os mesmos ajustes "
+                          "(menor frequencia, frequencia variavel, invertido e resistor).")
+    prev[what] = s
+
+
 def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: str, pin: str,
                 fn: str, claim, chan_used: dict, find_out):
     """Saida PWM: duty direto, tensao media (PWM + RC), par complementar com tempo morto ou
@@ -704,6 +776,11 @@ def _pwm_output(plan: Plan, board: dict, clk: float, o: dict, s: Signal, who: st
     tim, ch = info["timer"], info["ch"]
     if tim == board["task_timer"]:
         raise ConfigError(f"{who}: {tim} e usado para o relogio da tarefa.")
+    busy = next((q for q in plan.pwmin if q["timer"] == tim), None)
+    if busy:
+        raise ConfigError(f"{who} ({pin}): o {tim} esta ocupado medindo o PWM de fora no pino {_conn(board, busy['pin'])}, e "
+                          "quem mede precisa do timer inteiro. Use uma saida de outro timer" +
+                          _spare_text(board, "ou meca o PWM em", {tim} | {p["timer"] for p in plan.pwm}) + ".")
     npin = naf = None
     if comp:
         pairs = complementary_pairs(board)

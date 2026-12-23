@@ -25,6 +25,23 @@ typedef struct {            /* entrada digital */
     uint8_t pull;           /* 0 nenhum, 1 pull-up, 2 pull-down */
 } p2m_din_t;
 
+#define P2M_PWMIN_NONE 0xFFu
+typedef struct {            /* entrada que mede um PWM de fora (o timer inteiro e dela) */
+    TIM_TypeDef *tim;
+    uint8_t ch;             /* 1 ou 2: canal do pino */
+    GPIO_TypeDef *port;
+    uint8_t pin;
+    uint8_t af;
+    uint8_t pull;           /* 0 nenhum, 1 pull-up, 2 pull-down */
+    uint8_t invert;         /* 1 = conta o tempo em 0 (ex.: optoacoplador que inverte) */
+    uint8_t vary;           /* 1 = a frequencia muda (LLC): usa o ultimo periodo, sem media */
+    uint8_t u_duty, u_freq; /* posicoes em p2m_u[]; P2M_PWMIN_NONE = nao usa */
+    uint16_t psc;           /* prescaler do timer */
+    uint32_t top;           /* fim da contagem: 1,25 periodo na menor frequencia */
+    uint32_t step;          /* periodo da tarefa em contagens */
+    float clk;              /* contagens por segundo */
+} p2m_pwmin_t;
+
 typedef struct {            /* timer usado para PWM */
     TIM_TypeDef *tim;
     uint32_t arr;           /* periodo em contagens - 1 */
@@ -68,6 +85,7 @@ typedef struct {            /* saida digital */
 
 extern const p2m_ain_t    p2m_ain[];
 extern const p2m_din_t    p2m_din[];
+extern const p2m_pwmin_t  p2m_pwmin[];
 extern const p2m_pwmtim_t p2m_pwmtim[];
 extern const p2m_pwm_t    p2m_pwm[];
 extern const p2m_pwmn_t   p2m_pwmn[];

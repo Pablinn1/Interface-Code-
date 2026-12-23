@@ -72,6 +72,11 @@ def cmd_projeto(path: Path, action: str):
         print(f"  {a['pin']:5s} -> {a['sig'].name}   analogica, escala {a['scale']:g}, offset {a['offset']:g}{lim}")
     for d in plan.din:
         print(f"  {d['pin']:5s} -> {d['sig'].name}   digital")
+    for q in plan.pwmin:
+        for what in ("duty", "frequencia"):
+            if q[what]:
+                print(f"  {q['pin']:5s} -> {q[what].name}   PWM de fora, mede {what} com o {q['timer']}, de {q['fmin']:g} Hz "
+                      f"para cima, {q['res']}{', invertido' if q['invert'] else ''}")
     for p in plan.pwm:
         if p["fn"] == "pwm_fase":
             pair = f" (+ {p['npin']})" if p.get("npin") else ""

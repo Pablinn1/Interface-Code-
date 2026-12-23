@@ -76,6 +76,9 @@ extern const char * const p2m_param_names[];
 #ifndef P2M_NUM_FVAR
 #define P2M_NUM_FVAR 0          /* timers com a frequencia vinda do codigo */
 #endif
+#ifndef P2M_NUM_PWMIN
+#define P2M_NUM_PWMIN 0         /* entradas que medem um PWM de fora */
+#endif
 #ifndef P2M_UART_ENABLED
 #define P2M_UART_ENABLED 1      /* 0 = pinos da serial usados no projeto: painel so pelo ST-LINK */
 #endif
@@ -372,6 +375,15 @@ static int bad_output(void)
 }
 
 #include "p2m_pwmvar.h"
+
+#if P2M_NUM_PWMIN > 0
+static void pwmin_pin(const p2m_pwmin_t *p)
+{
+    gpio_mode(p->port, p->pin, 2u, p->af);
+    gpio_pull(p->port, p->pin, p->pull);
+}
+#endif
+#include "p2m_pwmin.h"
 
 static void outputs_write(void)
 {
@@ -688,6 +700,7 @@ static inline void task_step(void)
         uint32_t v = (d->port->IDR >> d->pin) & 1u;
         p2m_u[d->u_index] = (float)(v ^ d->invert);
     }
+    PWMIN_READ();
 
     if (armed) {
         /* protecao: entrada analogica fora do limite desliga tudo antes de calcular */
@@ -1161,6 +1174,7 @@ int main(void)
     watchdog_init();
 
     inputs_init();
+    PWMIN_INIT();
     outputs_init();
     task_timer_init();
 #if P2M_HAS_BUTTON
