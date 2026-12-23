@@ -16,7 +16,9 @@ Para testar com uma placa só, o controlador roda nela também: o duty sai em PW
 5. O que aparece: `PLANTA.vo` desce de 12 V para 8 V em rampa e volta, a cada 20 ms. `PLANTA.d` (o duty medido
    no A0) repete `CTRL.y0.0` (o calculado) dois períodos depois.
    Conferido na placa: até 0,008 V de diferença para o PLECS nos degraus.
-6. **Tire o fio com a placa armada:** `PLANTA.d` cai para 0 e a tensão some, porque o pino solto lê 0 %.
+6. **Tire o fio com a placa armada:** `PLANTA.d` cai para 0, porque o pino solto lê 0 %. A tensão balança em torno
+   de 0 por uns 10 ms e some. Ela chega a ficar negativa porque o modelo médio não tem diodo; num buck com diodo isso
+   não acontece. **Recoloque o fio:** a tensão volta sozinha, passa de 12 V (13,6 V no teste) e assenta em uns 7 ms.
 
 ## Parâmetros (mudam ao vivo)
 | Nome | O que é |
