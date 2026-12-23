@@ -35,6 +35,37 @@ a chave ficou ligada (0 a 1). Assim o duty não fica preso a degraus de 1/10.
 | `Iextra` | carga extra (A) |
 | `Degrau` | 1 = a carga extra entra e sai a cada 5 ms, 0 = fica ligada direto |
 
+## Configurar o programa do zero
+O `Buck_desenhado.json` já vem configurado. Para um modelo novo, a configuração é esta (os nomes são os
+deste exemplo; troque pelos do seu modelo). Antes, gere o código do circuito no PLECS (seção seguinte).
+
+**Passo 1, Blocos de código**
+1. Clique em **Novo**.
+2. Em *C-Script de um modelo*: **Procurar…** → escolha o `.plecs` → **Adicionar** ao lado de `CTRL`.
+3. Em *Código do PLECS Coder*: **Procurar…** → escolha a pasta `Buck_desenhado_codegen`. O bloco `PLANTA`
+   entra sozinho.
+4. Confira os dois cartões: `CTRL` com 40 µs e `PLANTA` com 4 µs. Clique em **Próximo: ligações →**.
+
+**Passo 2, Placa e ligações**
+1. *Placa*: a sua. *Período da tarefa*: deixe vazio, o programa usa o do controle (40 µs).
+2. *Entradas dos blocos*: em cada linha, *Função* = **Saída de outro bloco** e a origem abaixo.
+
+   | Entrada | Origem | O que é |
+   |---|---|---|
+   | `CTRL` `u0.0` | `PLANTA.vo` | tensão medida |
+   | `CTRL` `u1.0` | `PLANTA.iL` | corrente medida |
+   | `PLANTA` `d` | `CTRL.y0.0` | duty |
+   | `PLANTA` `i_extra` | `CTRL.y1.0` | carga extra |
+
+   `u0`, `u1`... são as entradas do C-Script e `y0`, `y1`... as saídas, na ordem de cima para baixo no PLECS.
+3. *Saídas dos blocos*: na linha `vo`, *Função* = **Tensão média (PWM + RC)**, *Pino* = **D9**,
+   *Valor p/ 100 %* = 33 (33 V viram 3,3 V no pino). As outras ficam em **Não usar**: aparecem no painel.
+4. A faixa verde deve dizer **Tudo certo** e "PLANTA é calculado 10 vezes em cada período". O aviso de
+   laço entre blocos é normal em malha fechada.
+5. **Salvar como…**, na mesma pasta do `.plecs`.
+
+**Passos 3 e 4**: gravar e usar o painel, como em *Rodar na placa*.
+
 ## Usar com o seu conversor
 1. Copie a pasta e abra o `.plecs`. Dê dois cliques em **PLANTA** para ver o circuito.
 2. Troque os valores (Vin, L, C, R) ou desenhe outro conversor, com estas regras:
@@ -47,7 +78,9 @@ a chave ficou ligada (0 a 1). Assim o duty não fica preso a degraus de 1/10.
 5. Menu *Coder* → *Coder options*, escolha **PLANTA** e clique em **Build** (o modelo já vem com Target
    **Generic**, float e passo `T/N`). Isso atualiza a pasta `Buck_desenhado_codegen`.
    **Refaça o Build sempre que mudar o circuito, `T` ou `N`.**
-6. No Lab, abra o `.json`, confira "Pontos por período" no passo 3 e grave.
+6. No Lab, abra o `.json`, confira "Pontos por período" no passo 3 e grave. Se o projeto já estava aberto,
+   clique em cada bloco no passo 1 e em **Ler de novo**. Se mudou o nome ou o número de portas, refaça as
+   ligações no passo 2.
 
 ## Quantas fatias usar (medido na Nucleo, 25 kHz, com o PI)
 | `N` | Ocupação do período | Captura "dentro do período" |
