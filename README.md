@@ -207,7 +207,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
-| `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco |
+| `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco. O *Sample time* do C-Script pode ser número, conta (`1/25e3`) ou variável das linhas simples `nome = conta` da *Initialization*; o que não der para ler, digite aqui |
 | `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
 | `forcar_float` | troca `double` por `float` nos C-Scripts, também nos de dentro do código do Coder (o FPU do Cortex-M4 só faz `float`); padrão `true`. Não mexe num modelo do Coder gerado em `double`: aí a tela avisa |
 | `parar_se_estourar` | desliga as saídas se o cálculo não couber no período; padrão `true` |
@@ -503,6 +503,7 @@ plecs2mcu.py              linha de comando
 interface.py, ui/         interface grafica (servidor local + HTML)
 p2m/service.py            funcoes comuns a interface e linha de comando
 p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
+p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
@@ -520,4 +521,5 @@ cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
+docs/teste_variaveis.py   testa a leitura das variáveis do modelo
 ```

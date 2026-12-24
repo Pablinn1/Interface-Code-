@@ -212,7 +212,7 @@ function renderBlocks() {
       `<span class="chip ${b.kind === "coder" ? "kind-coder" : "kind-cs"}">${b.kind === "coder" ? "PLECS Coder" : "C-Script"}</span>`,
       `<span class="chip in">${b.inputs.length} entrada${b.inputs.length === 1 ? "" : "s"}</span>`,
       `<span class="chip out">${b.outputs.length} saída${b.outputs.length === 1 ? "" : "s"}</span>`,
-      b.ts ? `<span class="chip">${fmt(b.ts * 1e6)} µs · ${fmt(1 / b.ts / 1e3)} kHz</span>` : "",
+      b.ts ? `<span class="chip">${fmt(b.ts * 1e6)} µs · ${fmt(1 / b.ts / 1e3)} kHz</span>` : b.problems.length ? "" : `<span class="chip">período: o do passo 2</span>`,
       ...b.problems.map(p => `<span class="chip bad">${esc(p)}</span>`),
     ].join("");
     return `<div class="card${i === S.sel ? " sel" : ""}" data-blk="${i}"><button class="rm" data-rm="${i}" title="Remover bloco">×</button>` +

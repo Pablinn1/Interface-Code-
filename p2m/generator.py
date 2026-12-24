@@ -358,6 +358,10 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
                 f"{ts * 1e6:g} us. No PLECS, o que vale e o 'Discretization step size' em "
                 f"Coder > Coder options (nao o Sample time do subsistema); blocos discretos dentro "
                 f"dele com periodo fixo (Transfer Fcn, PID) tambem. Ajuste e gere de novo.")
+        if b.kind == "cscript" and not b.ts and not proj.get("periodo"):
+            warnings.append(f"{b.name}: nao consegui ler o Sample time ('{b.cs.params.get('Ts', '').strip()}'); "
+                            f"vai rodar a {ts * 1e6:g} us, o periodo dos outros blocos. Se no PLECS for outro, "
+                            f"digite o periodo da tarefa.")
         if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-9 * ts:
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")

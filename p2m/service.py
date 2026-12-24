@@ -99,8 +99,8 @@ def describe_model(path: str | Path) -> dict:
         except ValueError as e:
             d["inputs"], d["outputs"], d["disc_states"] = [], [], 0
             d["problems"].append(str(e))
-        if not d["ts"]:
-            d["problems"].append("o Sample time nao e um numero; informe o periodo")
+        d["warnings"] = [] if d["ts"] else [
+            f"Nao consegui ler o Sample time ('{c.params.get('Ts', '').strip()}'): vale o periodo digitado no passo 2."]
         d["params"] = [dict(expr=p, value=numeric_param(p)) for p in param_exprs(c)]
         d["code"] = {k: v for k, v in c.code.items() if v and v.strip()}
         d["code_lines"] = sum(v.count("\n") + 1 for v in d["code"].values())
@@ -278,7 +278,7 @@ def describe_block(spec: dict, proj_dir: Path) -> dict:
                 c = m["cscripts"][0]
             base.update(name=spec.get("nome") or c["name"], inputs=[s["name"] for s in c["inputs"]],
                         outputs=[s["name"] for s in c["outputs"]], ts=c["ts"],
-                        problems=c["problems"], code=c["code"], params=c["params"],
+                        problems=c["problems"], warnings=c["warnings"], code=c["code"], params=c["params"],
                         label=f"{m['name']}/{c['path']}")
             base["spec"].update(modelo=str(model), cscript=c["path"])
     except (ConfigError, OSError, KeyError) as e:
