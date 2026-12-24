@@ -163,12 +163,15 @@ Sem o XML-RPC, exporte o Scope para CSV no PLECS e use **Abrir curva**. Serve ta
 painel, para comparar a placa com ela mesma em outro dia.
 
 **O que a comparação não vê:** o instante zero da placa não tem relação com o da simulação, então o programa
-desliza a captura, de período em período, até onde a diferença é menor. Um atraso igual em todos os sinais
-não aparece; um sinal atrasado em relação aos outros, sim. Os botões *1 período* mostram quanto a diferença
-cresce fora do lugar.
+desliza a captura, de período em período (de ponto em ponto, se ela for dentro do período), até onde a
+diferença é menor. Um atraso igual em todos os sinais não aparece; um sinal atrasado em relação aos outros, sim.
+Os botões *1 período* (ou *1 ponto*) mostram quanto a diferença cresce fora do lugar.
 
-Conferido com capturas da Nucleo: buck chaveado em C-Script 0,00003 V, dentro do período (10 pontos)
-0,0000028 V, e os 2,85 V do modelo com integradores contínuos.
+Se o PLECS estiver com uma janela aberta esperando resposta (recuperar um modelo, salvar), ele não simula: depois de
+8 s a tela avisa e oferece **Desistir**.
+
+**Medido na Nucleo** (24/12, 25 kHz), maior diferença na tensão: buck chaveado em C-Script 0,00003 V, também depois de
+mudar o `Kp` no painel; buck desenhado 0,000016 V, dentro do período (10 pontos) e na partida.
 
 ## Placas
 

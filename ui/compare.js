@@ -1,7 +1,7 @@
 /* Passo 4: compara a captura da placa com a curva do PLECS (o calculo fica em p2m/plecs_cmp.py) */
 "use strict";
 
-const C = { key: "", models: [], ref: null, res: null, pairs: {}, busy: "", token: 0 };
+const C = { key: "", models: [], ref: null, res: null, pairs: {}, busy: "", token: 0, load: 0 };
 
 const cmpNum = v => v === 0 ? "0" : (Math.abs(v) < 1e-7 ? v.toExponential(1).replace(".", ",")
   : v.toLocaleString("pt-BR", { maximumSignificantDigits: 2, maximumFractionDigits: 10 }));
@@ -42,8 +42,16 @@ function renderCmpState() {
   $("#cmpState").textContent = C.busy || (C.ref ? `curva: ${C.ref.source}` : "");
 }
 async function cmpLoad(text, name, body) {
+  const mine = ++C.load;
   C.busy = text; $("#cmpMsg").innerHTML = ""; renderCmpState();
+  /* o PLECS para tudo enquanto uma janela dele espera resposta (recuperar modelo, salvar...) */
+  const slow = setTimeout(() => {
+    if (mine === C.load && C.busy) $("#cmpMsg").innerHTML = msgBox("warn", "<b>O PLECS ainda não terminou.</b> Se o modelo costuma simular rápido, " +
+      `veja se o PLECS está com uma janela aberta esperando uma resposta sua. <button data-cmpact="stop">Desistir</button>`);
+  }, 8000);
   const r = await api(name, body);
+  clearTimeout(slow);
+  if (mine !== C.load) return;                 /* a pessoa desistiu */
   C.busy = "";
   if (r.error) $("#cmpMsg").innerHTML = msgBox("err", esc(r.error.message), r.error.details);
   else {
@@ -58,6 +66,7 @@ async function cmpOpenFile() {
   const f = await api("browse", { kind: "curva", initial: m ? m.path : S.projectPath || "" });
   if (f.path) await cmpLoad("lendo a curva…", "plecs_file", { path: f.path });
 }
+function cmpStop() { C.load++; C.busy = ""; $("#cmpMsg").innerHTML = ""; renderCmpState(); }
 function cmpClear() { C.ref = C.res = null; C.pairs = {}; $("#cmpMsg").innerHTML = ""; $("#cmpOut").innerHTML = ""; renderCmpState(); drawScope(); }
 
 /* ------------------------------------------------ comparar */
@@ -83,9 +92,9 @@ function renderCmpOut() {
       `<td style="text-align:left"><select data-cmp="${w.ch}">${opts(w.curve)}</select></td>` +
       (w.curve === null ? `<td colspan="4" class="hint" style="text-align:center">sem curva: escolha uma para comparar</td>`
         : `<td><b>${cmpNum(w.max)}</b></td><td>${w.max ? fmtT(w.at) : "—"}</td><td>${cmpNum(w.rms)}</td><td>${cmpPct(w)}</td>`) + "</tr>").join("") + "</table>" +
-    `<div class="row cmpfoot"><span>O t = 0 da captura caiu em <b>${fmtT(+r.offset.toPrecision(7))}</b> da simulação${r.auto ? "" : " (escolhido por você)"}.</span>` +
-    `<button data-cmpact="-1"${r.shift <= r.lo ? " disabled" : ""} title="Compara com um período antes">◀ 1 período</button>` +
-    `<button data-cmpact="1"${r.shift >= r.hi ? " disabled" : ""} title="Compara com um período depois">1 período ▶</button>` +
+    `<div class="row cmpfoot"><span>O t = 0 da captura caiu em <b>${(r.offset * 1e3).toLocaleString("pt-BR", { maximumFractionDigits: 4 })} ms</b> da simulação${r.auto ? "" : " (escolhido por você)"}.</span>` +
+    `<button data-cmpact="-1"${r.shift <= r.lo ? " disabled" : ""} title="Compara um passo antes">◀ 1 ${r.unit}</button>` +
+    `<button data-cmpact="1"${r.shift >= r.hi ? " disabled" : ""} title="Compara um passo depois">1 ${r.unit} ▶</button>` +
     (r.auto ? "" : `<button data-cmpact="auto">Achar sozinho</button>`) + `</div>` +
     `<div class="row"><button data-cmpact="fig">Salvar figura</button><button data-cmpact="csv">Salvar dados (CSV)</button><button data-cmpact="off">Tirar a curva</button>` +
     `<span class="hint" style="align-self:center">No gráfico: linha fina = placa, faixa clara da mesma cor = PLECS.</span></div>`;
@@ -164,6 +173,7 @@ function bindCmp() {
     project: buildProject(), project_path: S.projectPath, model: C.models[+$("#cmpModel").value].path,
     scope: $("#cmpScope").value, live: $("#cmpLive").checked });
   $("#cmpFile").onclick = cmpOpenFile;
+  $("#cmpMsg").addEventListener("click", e => { if (e.target.dataset.cmpact === "stop") cmpStop(); });
   $("#cmpOut").addEventListener("change", e => {
     const k = e.target.dataset.cmp; if (k === undefined) return;
     C.pairs[k] = e.target.value === "" ? null : +e.target.value;

@@ -101,6 +101,13 @@ check("amostra a cada 2 periodos", good(compare(board(31, decim=2), ref, TS), 31
 check("um sinal atrasado aparece", (lambda r: r["shift"] == 100 and r["rows"][0]["max"] > 1e-3 and r["rows"][1]["max"] < 2e-6)(
     compare(board(100, lag=0), ref, TS)))
 
+# captura "dentro do período" (5 pontos por período): com gatilho, ela pode começar no meio de um período
+for first in (1000, 1003, 1249):
+    fine = dict(seq=1, n=400, ch=4, dt=TS / 5, pre=80, data=[[f32(sig[IDX[first + i]]) for i in range(400)]
+                                                            for sig in (duty, vo, il, vref)])
+    r = compare(fine, ref, TS)
+    check(f"dentro do periodo, a partir do ponto {first % 5}", good(r, first) and abs(r["offset"] - (first + 80) * TS / 5) < 1e-9)
+
 # partida: as 60 primeiras amostras são de antes de armar
 cap = board(0)
 for a in cap["data"]:

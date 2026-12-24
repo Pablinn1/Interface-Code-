@@ -5,7 +5,7 @@ A curva vem de dois jeitos:
   - a pessoa exporta o Scope para CSV e abre o arquivo aqui.
 
 O instante zero da placa não tem relação com o da simulação. Por isso a captura desliza sobre a
-curva, de período em período, e fica onde a diferença é menor. O mesmo deslocamento vale para todos
+curva, de período em período (ou de ponto em ponto, na captura dentro do período), e fica onde a diferença é menor. O mesmo deslocamento vale para todos
 os sinais: se um deles estiver atrasado em relação aos outros, isso continua aparecendo.
 """
 from __future__ import annotations
@@ -287,6 +287,9 @@ def run_plecs(model: str | Path, scope: str, variables: dict, port: int = PORT) 
         if "already loaded from different location" in msg:
             raise ConfigError(f"O PLECS está com outro modelo de mesmo nome aberto ({model.stem}), de outra pasta. "
                               "Feche-o no PLECS e tente de novo.")
+        if "Cannot find scope" in msg:
+            raise ConfigError(f"Não achei o Scope {scope} no modelo que está no PLECS. Se o PLECS estiver com uma janela "
+                              "aberta, responda a ela e tente de novo. Se o nome do Scope mudou, salve o modelo antes.")
         raise ConfigError(f"O PLECS não conseguiu simular {model.stem}.\n\nDetalhes tecnicos:\n{msg}")
     except (OSError, http.client.HTTPException, xmlrpc.client.Error) as e:
         raise ConfigError(f"Perdi o contato com o PLECS no meio da simulação.\n\nDetalhes tecnicos:\n{e}")
@@ -356,12 +359,14 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
     """Compara a captura `cap` (do osciloscópio da placa) com `ref`.
 
     pairs: {canal: índice da curva, ou None para não comparar}; canal ausente = o programa escolhe.
-    shift: período da simulação que cai na 1ª amostra; None = o programa procura.
+    shift: passo da simulação que cai na 1ª amostra (1 passo = 1 período, ou 1 ponto na captura dentro do período);
+    None = o programa procura.
     """
     data, n, dt, pre = cap["data"], cap["n"], cap["dt"], cap["pre"]
+    # dentro do período, com gatilho, a 1ª amostra pode cair em qualquer ponto: por isso o passo é o da captura
     step = min(dt, ts)
-    d, unit = round(dt / step), round(ts / step)         # amostra e período, em passos da grade
-    if abs(d * step - dt) > 1e-3 * step or abs(unit * step - ts) > 1e-3 * step:
+    d = round(dt / step)                                 # distância entre amostras, em passos
+    if abs(d * step - dt) > 1e-3 * step or abs(round(ts / step) * step - ts) > 1e-3 * step:
         raise ConfigError("O passo da captura não combina com o período da tarefa.")
     k0, grid = _grid(ref, step)
     size = len(grid[0])
@@ -379,17 +384,16 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
     moving = [c for c in chans if st[c][0] > 1e-4 * st[c][3]]
 
     # a 1ª amostra pode cair antes do começo da simulação (até o gatilho: a placa ainda não estava armada)
-    lo = math.ceil((k0 - pre * d) / unit)
-    hi = math.floor((k0 + size - 1 - (n - 1) * d) / unit)
+    lo, hi = k0 - pre * d, k0 + size - 1 - (n - 1) * d
     if hi < lo:                                          # simulação mais curta que a captura
-        hi = math.floor((k0 + size - 1 - (n - 1) // 2 * d) / unit)
+        hi = k0 + size - 1 - (n - 1) // 2 * d
         if hi < lo:
             raise ConfigError(f"A simulação dura {_ms(ref.t[-1] - ref.t[0])} e a captura, {_ms((n - 1) * dt)}. "
                               "Aumente o Stop time no PLECS ou escolha uma janela menor.")
 
     def rms(c, g, s, idx, stop=math.inf):
         """Erro típico do canal c contra a curva g, relativo à escala do canal."""
-        a, b, base, tot, used = data[c], grid[g], s * unit - k0, 0.0, 0
+        a, b, base, tot, used = data[c], grid[g], s - k0, 0.0, 0
         lim = stop * stop * st[c][1] ** 2 * len(idx) if stop < math.inf else math.inf
         for i in idx:
             j = base + i * d
@@ -434,13 +438,13 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
         if not cand:
             cand = {hi}
         top = heapq.nsmallest(6, ((total(s, few), s) for s in cand))
-        near = min(12, max(1, math.ceil(n / COARSE) * d // unit + 1))      # a busca pula amostras: confere em volta
+        near = min(12, math.ceil(n / COARSE) * d + 1)      # a busca pula amostras: confere em volta
         around = {x for _, s in top for x in range(max(lo, s - near), min(hi, s + near) + 1)}
         fine = heapq.nsmallest(4, ((total(s, few), s) for s in around))
         s = min((total(s, every), s) for _, s in fine)[1]
 
-    rows, base = [dict(ch=c, curve=None, fixed=c in pairs) for c in range(len(data))], s * unit - k0
-    offset = (s * unit + pre * d) * step                 # instante da simulação no t = 0 da captura
+    rows, base = [dict(ch=c, curve=None, fixed=c in pairs) for c in range(len(data))], s - k0
+    offset = (s + pre * d) * step                 # instante da simulação no t = 0 da captura
     fit = sorted((rms(c, g, s, every), c, g) for c in chans for g in opts[c])
     busy = set()
     for q, c, g in fit:                                  # do mais parecido para o menos: uma curva por sinal
@@ -465,6 +469,7 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
         notes.append("Não achei na simulação um trecho parecido com a captura. Confira se é o mesmo modelo, "
                      "com os mesmos valores, e se a simulação passa pelo trecho capturado.")
     return dict(seq=cap["seq"], rows=rows, shift=s, lo=lo, hi=hi, auto=auto, offset=offset, notes=notes,
+                unit="período" if step >= ts else "ponto",
                 curves=ref.names, source=ref.source, start=ref.t[0], end=ref.t[-1])
 
 
