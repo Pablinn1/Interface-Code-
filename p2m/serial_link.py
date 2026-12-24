@@ -198,7 +198,8 @@ class SerialLink:
         data = [[vals[i * ch + k] for i in range(n)] for k in range(ch)]
         # os nomes vao junto com os dados: quem exporta nao depende do que a placa roda depois
         self.scope = dict(seq=self.scope_seq + 1, n=n, ch=ch, dt=dt, pre=pre, data=data,
-                          names=info["names"][:ch], model=info["model"], at=time.time())
+                          names=info["names"][:ch], model=info["model"], at=time.time(),
+                          params=[dict(p) for p in self.params or []], tele=dict(self.tele or {}))    # para o relatorio
         self.scope_seq += 1
         self.armed = False
 

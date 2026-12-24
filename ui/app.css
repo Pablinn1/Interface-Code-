@@ -24,7 +24,9 @@ button.big { padding: 10px 22px; font-weight: 600; }
 button.ghost { background: transparent; border-color: transparent; color: #dfe8f5; }
 button.ghost:hover { background: rgba(255,255,255,.1); border-color: transparent; }
 button.link { border: 0; background: none; color: var(--accent); padding: 0; text-align: left; overflow-wrap: anywhere; }
-input, select { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; min-width: 0; }
+input, select, textarea { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: #fff; min-width: 0; }
+textarea { font: inherit; width: 100%; resize: vertical; }
+#repTitle, #repAuthor { width: 100%; }
 input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 input.bad, select.bad { border-color: var(--err); background: var(--err-soft); }
 
@@ -187,6 +189,7 @@ button.danger:hover:not(:disabled) { background: #a51f1f; }
 table.stats { margin-top: 10px; }
 table.cmp select { max-width: 340px; }
 .cmpfoot { align-items: center; margin-top: 10px; }
+.cmpfoot + .row { margin-top: 8px; }
 table.stats th { text-align: right; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line); }
 table.stats td { text-align: right; font-variant-numeric: tabular-nums; }
 table.stats th:first-child, table.stats td:first-child { text-align: left; }

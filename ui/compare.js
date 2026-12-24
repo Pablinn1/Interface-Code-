@@ -133,11 +133,16 @@ function cmpCsv() {
   const r = cmpOn(); if (!r) return;
   exportCsv(r.rows.filter(w => w.curve !== null).map(w => ({ name: `PLECS ${r.curves[w.curve]}`, data: w.ref })), `comparacao_${cmpStamp()}.csv`);
 }
+/* "Modelo/CTRL + Modelo/PLANTA" vira "Modelo (CTRL + PLANTA)" */
+function modelTitle(model) {
+  const parts = model.split(" + "), base = parts[0].split("/")[0] + "/";
+  return parts.every(p => p.startsWith(base)) ? `${base.slice(0, -1)} (${parts.map(p => p.slice(base.length)).join(" + ")})` : model;
+}
 /* figura pronta para relatorio: fundo branco, 3x a resolucao da tela, com a legenda e as diferencas */
 function cmpFigure() {
-  const r = cmpOn(); if (!r) return null;
+  const r = cmpOn(), all = r ? r.rows : L.scope.names.map((_, ch) => ({ ch, curve: null }));
   const Z = 3, hover = L.hoverX, W = $("#scope").clientWidth, H = $("#scope").clientHeight;
-  const rows = r.rows.filter(w => !L.hidden[L.scope.names[w.ch]]), pad = 16, line = 22, top = 34 + rows.length * line + 8;
+  const rows = all.filter(w => !L.hidden[L.scope.names[w.ch]]), pad = 16, line = 22, top = 34 + rows.length * line + 8;
   L.hoverX = null; L.dpr = Z; drawScope();
   const cv = document.createElement("canvas");
   cv.width = W * Z; cv.height = (H + top + 26) * Z;
@@ -146,10 +151,7 @@ function cmpFigure() {
   c.drawImage($("#scope"), 0, 0, W * Z, H * Z, 0, top, W, H);
   L.dpr = null; L.hoverX = hover; drawScope();
   c.fillStyle = "#1d2530"; c.textBaseline = "middle"; c.font = "600 15px Segoe UI, sans-serif";
-  /* "Modelo/CTRL + Modelo/PLANTA" vira "Modelo (CTRL + PLANTA)" */
-  const parts = L.scope.model.split(" + "), base = parts[0].split("/")[0] + "/";
-  const title = parts.every(p => p.startsWith(base)) ? `${base.slice(0, -1)} (${parts.map(p => p.slice(base.length)).join(" + ")})` : L.scope.model;
-  c.fillText(`Placa × PLECS: ${title}`, pad, 18, W - 2 * pad);
+  c.fillText(`${r ? "Placa × PLECS" : "Placa"}: ${modelTitle(L.scope.model)}`, pad, 18, W - 2 * pad);
   rows.forEach((w, i) => {
     const y = 34 + i * line + line / 2, col = SERIES[w.ch % 8];
     c.strokeStyle = col;
@@ -158,11 +160,11 @@ function cmpFigure() {
     c.fillStyle = "#1d2530"; c.font = "600 13px Segoe UI, sans-serif"; c.fillText(L.scope.names[w.ch], pad + 36, y);
     const x = pad + 36 + c.measureText(L.scope.names[w.ch]).width + 10;
     c.fillStyle = "#4b5563"; c.font = "13px Segoe UI, sans-serif";
-    c.fillText(w.curve === null ? "só na placa" : `PLECS: ${r.curves[w.curve]} · maior diferença ${cmpNum(w.max)}` +
+    c.fillText(w.curve === null ? (r ? "só na placa" : "") : `PLECS: ${r.curves[w.curve]} · maior diferença ${cmpNum(w.max)}` +
       (w.span ? ` (${cmpPct(w)} da variação)` : ""), x, y, W - x - pad);
   });
   c.fillStyle = "#66707d"; c.font = "12px Segoe UI, sans-serif";
-  c.fillText(`Linha fina: placa. Faixa clara: PLECS (${r.source}). Captura de ${scopeTime().toLocaleString("pt-BR")}.`, pad, top + H + 12, W - 2 * pad);
+  c.fillText((r ? `Linha fina: placa. Faixa clara: PLECS (${r.source}). ` : "") + `Captura de ${scopeTime().toLocaleString("pt-BR")}.`, pad, top + H + 12, W - 2 * pad);
   return cv;
 }
 

@@ -148,6 +148,18 @@ def _code_key(m: CoderModel) -> str:
     return _sha([(f.name, read_text(f).split("*/", 1)[-1]) for f in _files(m)])
 
 
+def code_id(x: CoderModel | CScript) -> str:
+    """Resumo curto do código de um bloco, para reconhecer a mesma versão mais tarde."""
+    return (_code_key(x) if isinstance(x, CoderModel) else _sha(sorted((k, v.strip()) for k, v in x.code.items() if v)))[:8]
+
+
+def build_date(when: str) -> str:
+    """'24 Dec 2026 13:22:37', como o PLECS escreve -> '24/12/2026 às 13:22'."""
+    m = re.match(r"(\d+) (\w{3})\w* (\d{4}) (\d+:\d+)", when)
+    k = "JanFebMarAprMayJunJulAugSepOctNovDec".find(m[2]) if m else -1
+    return f"{int(m[1]):02d}/{k // 3 + 1:02d}/{m[3]} às {m[4]}" if k >= 0 else when
+
+
 def model_of(folder: Path) -> Path | None:
     """O PLECS gera em <modelo>_codegen, ao lado do modelo."""
     p = folder.with_name(folder.name.removesuffix("_codegen") + ".plecs")

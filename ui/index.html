@@ -172,6 +172,17 @@
           <div id="cmpMsg"></div>
           <div id="cmpOut"></div>
         </div>
+        <div id="repBox">
+          <h2>Relatório do teste <small>PDF com gráfico, condições e parâmetros, mais os dados e uma cópia do projeto</small></h2>
+          <div class="row">
+            <label class="field" style="flex:2 1 260px"><span>Título</span><input id="repTitle" maxlength="120" autocomplete="off"></label>
+            <label class="field" style="flex:1 1 160px"><span>Quem fez (opcional)</span><input id="repAuthor" maxlength="80" autocomplete="off"></label>
+          </div>
+          <label class="field" style="margin-top:8px"><span>Observações (opcional)</span><textarea id="repNotes" rows="2" maxlength="4000"
+            placeholder="O que foi testado, o que se esperava…"></textarea></label>
+          <div class="row actions"><button class="primary" id="repSave">Salvar relatório</button></div>
+          <div id="repMsg"></div>
+        </div>
         <div id="paramBox">
           <h2>Parâmetros <small>mude com a placa rodando; voltam ao valor gravado quando a placa reinicia</small></h2>
           <table class="sum" id="paramTable"></table>
@@ -200,6 +211,7 @@
 <script src="examples.js"></script>
 <script src="live.js"></script>
 <script src="compare.js"></script>
+<script src="report.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

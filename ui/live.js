@@ -176,6 +176,7 @@ function renderLive() {
   renderScopeControls();
   renderScopeState();
   renderScopeStats();
+  renderReport();
   renderParams();
   $("#liveLog").textContent = (st.log || []).join("\n") || "(nenhuma)";
 }
@@ -366,6 +367,7 @@ async function armScope() {
     edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
   });
   if (r.error) { toast(r.error.message); L.running = false; return; }
+  L.trigText = trig >= 0 ? `${chNames()[trig]}, ${$("#scEdge").value === "subida" ? "subindo" : "descendo"} por ${numText(level)}` : "";
   L.armedAt = Date.now();
   L.forced = false;
   L.st.armed = true;
@@ -402,6 +404,7 @@ async function fetchScope() {
   }
   L.scope = d;
   L.scopeAt = Date.now();
+  L.scopeTrig = L.trigText || "";
   L.scopeForced = L.forced && d.pre > 0;        /* t = 0 nao e um cruzamento do gatilho */
   drawScope();
   await cmpRun();

@@ -34,7 +34,8 @@ from p2m.generator import (ConfigError, load_board, make_plan, pick_cscript, pro
 from p2m.coder_reader import find_codegen_folder, read_coder_folder  # noqa: E402
 from p2m.examples import copy_example, list_examples, read_guide  # noqa: E402
 from p2m.plecs_cmp import compare, list_scopes, model_vars, read_file, run_plecs  # noqa: E402
-from p2m.plecs_sync import Seen, build, code_state, unsaved  # noqa: E402
+from p2m.plecs_sync import Seen, build, build_date, code_id, code_state, unsaved  # noqa: E402
+from p2m.report import save_report, version  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_model, list_coder, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -207,6 +208,7 @@ class App:
     atrasa ou congela os cronometros de uma janela escondida, mas nao fecha essa conexao."""
     token = ""
     ref = None                       # curva do PLECS para comparar com a captura
+    reports = set()                  # pastas e arquivos de relatorio criados nesta sessao
     last_ping = 0.0
     guard = False          # com janela propria: sem ela, para de segurar a placa e encerra
     holds = 0
@@ -320,6 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         s = load_settings()
         return dict(boards=list_boards(), last_project=s.get("last_project"),
                     last_model=s.get("last_model"), last_coder=s.get("last_coder"),
+                    report_author=s.get("report_author", ""),
                     workspace=str(WORKSPACE))
 
     def api_board(self, req):
@@ -588,6 +591,50 @@ class Handler(BaseHTTPRequestHandler):
         if not cap or cap["seq"] != req["seq"] or not st["info"]:
             raise ConfigError("Esta captura já não vale mais. Faça outra.")
         return compare(cap, App.ref, st["info"]["ts"], req.get("pairs"), req.get("shift"))
+
+    # -- relatorio
+    def api_report(self, req):
+        """Pasta do teste: relatorio, figura, dados e copia do projeto, com a captura que esta na tela."""
+        cap, st, pdir, proj = LINK.scope, LINK.status(), project_dir(req), req["project"]
+        if not cap or cap["seq"] != req["seq"] or not st["info"]:
+            raise ConfigError("Esta captura já não vale mais. Faça outra.")
+        plan = make_plan(proj, pdir)
+        if cap["model"] != plan.label:
+            raise ConfigError(f"A captura é de {cap['model']}, mas o projeto aberto é {plan.label}. Abra o projeto que está na placa.")
+        cmp = compare(cap, App.ref, st["info"]["ts"], req.get("pairs"), req.get("shift")) if req.get("compare") and App.ref else None
+        warn = ["Captura forçada: o gatilho não disparou, então o zero do tempo é um instante qualquer."] if req.get("forced") else []
+        sources, seen = [], Seen(SEEN_FILE)
+        for b in plan.blocks:
+            if b.coder:
+                s = code_state(b.coder, seen)
+                sources.append(dict(name=b.name, kind=b.kind, file=b.coder.folder.name + "/" + b.coder.base, text={},
+                                    code=f"gerado em {build_date(s['when'])}, resumo {code_id(b.coder)}" if s["when"] else f"resumo {code_id(b.coder)}"))
+                if s["old"]:
+                    warn.append(f"O código de {b.name} podia estar antigo: {s['why']}.")
+            else:
+                model = next(project_path(pdir, x["modelo"]) for x in proj["blocos"] if x.get("nome") == b.name)
+                sources.append(dict(name=b.name, kind=b.kind, file=f"{model.name} → {b.cs.path}", code=f"resumo {code_id(b.cs)}",
+                                    text={k: v for k, v in b.cs.code.items() if v and v.strip()}))
+        board = {p["name"]: p["value"] for p in cap["params"]}
+        params = []
+        for q in tunable_params(plan):
+            v = board.get(q["name"])
+            params.append(dict(name=q["name"], value=v, flash=q["value"],
+                               live=v is not None and abs(v - q["value"]) > 1e-6 * max(abs(v), abs(q["value"]))))
+        save_settings(report_author=req.get("author", ""))
+        out = save_report(dict(title=req["title"], author=req.get("author", ""), notes=req.get("notes", ""), cap=cap, info=st["info"],
+                               tele=cap["tele"], plan=plan, cmp=cmp, params=params, hidden=req.get("hidden", []),
+                               trigger=req.get("trigger", ""), chart=req["chart"], figure=req["figure"], sources=sources,
+                               pins={p["pin"]: p["conn"] for p in describe_board(proj.get("placa", "nucleo_f401re"))["pins"] if p.get("conn")},
+                               warnings=warn, version=version(ROOT), simulator=st["port"] == SIM_PORT), proj, pdir)
+        App.reports |= {out["folder"], out["html"], out["pdf"]}
+        return out
+
+    def api_report_open(self, req):
+        if req["path"] not in App.reports or not Path(req["path"]).exists():
+            raise ConfigError("O relatório não está mais lá.")
+        os.startfile(req["path"])  # noqa: S606 - relatorio criado por este programa, pedido pelo usuario
+        return dict(ok=True)
 
 
 # ------------------------------------------------------------------ janela

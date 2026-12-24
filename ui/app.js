@@ -523,6 +523,7 @@ async function init() {
   /* placa padrao de um projeto novo: a Nucleo-F401RE (a primeira do acervo) */
   const def = r.boards.find(b => b.id === "nucleo_f401re") || r.boards[0];
   await setBoard(def.id);
+  bindReport(r.report_author);
   if (r.last_project) {
     $("#modelMsg").innerHTML = msgBox("info", `Último projeto: <button class="link" id="openLast">${esc(r.last_project)}</button>`);
     $("#openLast").onclick = () => openProject(r.last_project);

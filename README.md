@@ -194,6 +194,23 @@ Se o PLECS estiver com uma janela aberta esperando resposta (recuperar um modelo
 **Medido na Nucleo** (24/12, 25 kHz), maior diferença na tensão: buck chaveado em C-Script 0,00003 V, também depois de
 mudar o `Kp` no painel; buck desenhado 0,000016 V, dentro do período (10 pontos) e na partida.
 
+### Relatório do teste
+
+Com uma captura na tela, **Salvar relatório** (no fim do painel) cria a pasta
+`relatorios\<data> <título>`, ao lado do projeto, com tudo para mostrar e para repetir o teste:
+
+| Arquivo | O que tem |
+|---|---|
+| `relatorio.pdf` | maior diferença para o PLECS, gráfico, tabela por sinal, condições (placa, período, ocupação), ligações, parâmetros na hora da captura e o código dos C-Scripts |
+| `relatorio.html` | o mesmo, para o navegador |
+| `grafico.png` | a figura, com legenda |
+| `dados.csv` | as amostras da placa e as da simulação |
+| `projeto/` | cópia do projeto, dos modelos do PLECS e do código gerado |
+
+Faça a comparação com o PLECS antes, para ela entrar no relatório; sem ela, saem só as medidas da placa. Os
+parâmetros mudados pelo painel aparecem em negrito. O PDF é feito pelo Edge, que já vem no Windows; sem ele, abra o
+`.html` e use *Imprimir*. Um relatório feito com o simulador avisa isso no alto da página.
+
 ## Placas
 
 | Placa | Núcleo | Gravação | Painel ao vivo |
@@ -623,6 +640,7 @@ p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
 p2m/plecs_cmp.py          compara a captura da placa com a curva do PLECS (XML-RPC, .trace ou CSV)
+p2m/report.py             relatório do teste: PDF, figura, dados e cópia do projeto
 p2m/examples.py           lista de exemplos e a cópia de um deles para a pasta da pessoa
 p2m/plecs_sync.py         avisa quando o código do Coder está velho e pede o Build ao PLECS
 p2m/coder_fast.py         enxuga o código dos circuitos
@@ -644,6 +662,7 @@ INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
 docs/teste_atualizar.py   testa o aviso de código velho
+docs/teste_relatorio.py   testa o relatório (com `pdf`, também o PDF)
 docs/teste_exemplos.py    confere os exemplos do botão Novo
 docs/teste_comparar.py    testa a comparação com o PLECS
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
