@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from p2m.coder_reader import read_coder_folder  # noqa: E402
+from p2m.edition import WORKSPACE  # noqa: E402
 from p2m.examples import CARD, copy_example, list_examples, read_guide  # noqa: E402
 from p2m.generator import ConfigError, make_plan  # noqa: E402
 from p2m.plecs_sync import Seen, code_state  # noqa: E402
@@ -30,7 +31,7 @@ def fails(f, *a):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    ws = Path(tmp) / "Documentos" / "plecs2mcu Lab"
+    ws = Path(tmp) / "Documentos" / WORKSPACE.name
     ex = list_examples(SRC, ws)
     check("todas as pastas com projeto tem exemplo.json",
           {e["id"] for e in ex} == {p.parent.name for p in SRC.glob("*/*.plecs")} and len(ex) >= 4)

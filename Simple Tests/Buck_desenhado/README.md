@@ -4,8 +4,6 @@ O buck é **desenhado com componentes** no PLECS (fonte, módulo de potência, L
 placa com o chaveamento: a ondulação da corrente e da tensão aparece no osciloscópio do painel. O
 controle PI é um C-Script. Tudo roda na Nucleo, sem circuito externo.
 
-**Só funciona no Coder Studio Lab** (o oficial ainda não calcula vários pontos por período).
-
 **Buck:** 30 V → 15 V, 25 kHz, L 1 mH, C 4,7 µF, carga de 5 Ω, mais uma carga extra de 1 A que entra e
 sai a cada 5 ms.
 
@@ -15,7 +13,7 @@ fatia; o controle, uma vez por período. O bloco **PWM em fatias** diz ao circui
 a chave ficou ligada (0 a 1). Assim o duty não fica preso a degraus de 1/10.
 
 ## Rodar na placa
-1. No Coder Studio Lab: **Novo…** → *Buck chaveado, desenhado com componentes*. Se você está lendo isto dentro do
+1. No Coder Studio: **Novo…** → *Buck chaveado, desenhado com componentes*. Se você está lendo isto dentro do
    programa, ele já está aberto.
 2. Passo 3 → **Compilar e gravar na placa** → **Abrir o painel ao vivo** → **Conectar** → **Armar**.
 3. No osciloscópio do painel escolha:
@@ -81,8 +79,8 @@ deste exemplo; troque pelos do seu modelo). Antes, gere o código do circuito no
 4. Simule. O modelo compara o seu desenho com o buck de MOSFET e diodo de cima (mude os dois).
 5. Menu *Coder* → *Coder options*, escolha **PLANTA** e clique em **Build** (o modelo já vem com Target
    **Generic**, float e passo `T/N`). Isso atualiza a pasta `Buck_desenhado_codegen`.
-   **Refaça o Build sempre que mudar o circuito, `T` ou `N`**, ou clique em **Atualizar do PLECS** no Lab.
-6. No Lab, abra o `.json`, confira "Pontos por período" no passo 3 e grave. Se o projeto já estava aberto,
+   **Refaça o Build sempre que mudar o circuito, `T` ou `N`**, ou clique em **Atualizar do PLECS**.
+6. No Coder Studio, abra o `.json`, confira "Pontos por período" no passo 3 e grave. Se o projeto já estava aberto,
    clique em cada bloco no passo 1 e em **Ler de novo**. Se mudou o nome ou o número de portas, refaça as
    ligações no passo 2.
 

@@ -19,6 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .edition import NAME
 from .generator import ConfigError, Plan, project_path
 from .service import plan_summary
 
@@ -202,7 +203,7 @@ def build_html(d: dict) -> str:
         for x in cs:
             o.append(f"<h3>{e(x['name'])}</h3>" + "".join(f"<p class='sec'>{SECTIONS.get(k, k)}</p><pre>{e(v.strip())}</pre>" for k, v in x["text"].items()))
     v = f", versão {e(d['version'])}" if d["version"] else ""
-    o.append(f"<footer>Gerado pelo Coder Studio Lab{v}, em {time.strftime('%d/%m/%Y às %H:%M')}. "
+    o.append(f"<footer>Gerado pelo {NAME}{v}, em {time.strftime('%d/%m/%Y às %H:%M')}. "
              "Programa desenvolvido por Yan Pablo.</footer></body></html>")
     return "\n".join(o)
 

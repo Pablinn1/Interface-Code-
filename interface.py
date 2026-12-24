@@ -27,7 +27,8 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from p2m import toolchain  # noqa: E402
+from p2m import edition, toolchain  # noqa: E402
+from p2m.edition import SEEN_FILE, SETTINGS_FILE, WORKSPACE  # noqa: E402
 from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: E402
 from p2m.generator import (ConfigError, load_board, make_plan, pick_cscript, project_path,  # noqa: E402
                            tunable_params)
@@ -53,10 +54,7 @@ def _finite(o):
 
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
-WORKSPACE = Path.home() / "Documents" / "plecs2mcu Lab"         # separado do Coder Studio oficial
 EXAMPLES = ROOT / "Simple Tests"
-SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface_lab.json"
-SEEN_FILE = SETTINGS_FILE.with_name("codigo_visto_lab.json")       # codigo do Coder que ja foi visto em dia
 
 
 # --------------------------------------------------------------- utilidades
@@ -263,7 +261,10 @@ class Handler(BaseHTTPRequestHandler):
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}.get(
             f.suffix, "application/octet-stream")
-        self._send(200, f.read_bytes(), ctype)
+        data = f.read_bytes()
+        if f.name == "index.html":
+            data = data.replace(b"{{NOME}}", edition.NAME.encode("utf-8")).replace(b"{{ETIQUETA}}", edition.TAG.encode("utf-8"))
+        self._send(200, data, ctype)
 
     # -- POST: API
     def do_POST(self):
@@ -668,7 +669,7 @@ def main():
     App.token = a.token or secrets.token_urlsafe(16)
     server = ThreadingHTTPServer(("127.0.0.1", a.porta), Handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/?t={App.token}"
-    print(f"Coder Studio Lab: interface em {url}", flush=True)
+    print(f"{edition.NAME}: interface em {url}", flush=True)
     LINK.may_beat = App.window_ok
     if not a.sem_janela:
         App.guard = True

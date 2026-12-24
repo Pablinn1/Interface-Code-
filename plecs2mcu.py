@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from p2m.edition import SEEN_FILE  # noqa: E402
 from p2m.generator import ConfigError, freq_text  # noqa: E402
 from p2m.service import fast_text, prepare  # noqa: E402
 from p2m.plecs_reader import find_cscripts  # noqa: E402
@@ -55,7 +56,7 @@ def cmd_projeto(path: Path, action: str):
     for bl in plan.blocks:
         kind = "C-Script" if bl.kind == "cscript" else "PLECS Coder"
         print(f"Bloco    : {bl.name}  ({kind}: {bl.label})")
-    seen = Seen(Path.home() / ".plecs2mcu" / "codigo_visto_lab.json")
+    seen = Seen(SEEN_FILE)
     for bl in plan.blocks:
         st = code_state(bl.coder, seen) if bl.coder else dict(old=False)
         if st["old"]:

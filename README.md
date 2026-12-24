@@ -2,10 +2,8 @@
 
 ![Coder Studio](docs/logo_banner.svg)
 
-> **Versão Lab** (ramo `lab`): cópia paralela para experimentar circuitos chaveados. Tem
-> configurações e pastas próprias e não mexe no Coder Studio oficial (ramo `main`). O que é só dela:
-> [circuito chaveado com vários pontos por período](#circuito-chaveado-vários-pontos-por-período) e
-> [entrada que mede um PWM de fora](#pwm-de-fora-hil-com-outro-controlador).
+> **Dois ramos:** `main` é a versão oficial. `lab` é a cópia onde cada novidade é testada antes de entrar na oficial; ela
+> mostra a etiqueta **LAB** e usa configurações e pastas próprias (`p2m/edition.py`).
 
 Por **Yan Pablo**. (Antes chamado Coder_Gen. Pasta e linha de comando: `plecs2mcu`.)
 
@@ -20,7 +18,8 @@ O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 
 Fase atual: motor validado + **interface gráfica**. Placas: **Nucleo-F401RE** e
 **Blue Pill (STM32F103C8)** – gravação e painel pelo ST-LINK V2 (paralelo)
-testados na placa; controle com saídas ligadas ainda não.
+testados na placa. O controle já foi testado em malha fechada com o conversor simulado (HIL); com um conversor
+real, ainda não.
 Testado na placa: Coder + C-Script juntos, um buck médio em malha fechada
 (PI discreto + função de transferência discreta) gerado pelo Coder, e frequência, fase e duty do PWM
 vindos do código.
@@ -29,7 +28,7 @@ Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
 sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
 
 **Exemplos prontos:** botão **Novo…**. O programa abre uma cópia sua do exemplo, já ligada, em
-`Documentos\plecs2mcu Lab`, com o guia ao lado. Os originais ficam em [Simple Tests](Simple%20Tests/): cada um tem
+`Documentos\plecs2mcu` (na Lab, `Documentos\plecs2mcu Lab`), com o guia ao lado. Os originais ficam em [Simple Tests](Simple%20Tests/): cada um tem
 modelo, projeto e um README curto com o teste na placa.
 
 **Guia:** todo projeto com um `README.md` na mesma pasta ganha o botão **Guia** no alto da tela. Vale para os seus
@@ -306,7 +305,7 @@ da tarefa, ou um que caiba nele um número inteiro de vezes (veja "Circuito chav
 | `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
-| `periodo` | período da tarefa (s); padrão: o do bloco mais lento, se o passo de cada Coder couber nele um número inteiro de vezes; senão, o do bloco Coder |
+| `periodo` | período da tarefa (s); padrão: o do bloco mais lento, se o passo de cada Coder couber nele um número inteiro de vezes; senão, o do bloco Coder. O *Sample time* do C-Script pode ser número, conta (`1/25e3`) ou variável da *Initialization* |
 | `enxugar_coder` | `false` = grava o código dos circuitos como o PLECS escreveu; padrão `true` |
 | `parametros` | (no bloco C-Script) valores dos parâmetros. Sem eles, valem os do próprio modelo (*Initialization*: linhas simples `nome = conta`); o que não der para ler, a tela pede |
 | `forcar_float` | troca `double` por `float` nos C-Scripts, também nos de dentro do código do Coder (o FPU do Cortex-M4 só faz `float`); padrão `true`. Não mexe num modelo do Coder gerado em `double`: aí a tela avisa |
@@ -644,6 +643,7 @@ p2m/report.py             relatório do teste: PDF, figura, dados e cópia do pr
 p2m/examples.py           lista de exemplos e a cópia de um deles para a pasta da pessoa
 p2m/plecs_sync.py         avisa quando o código do Coder está velho e pede o Build ao PLECS
 p2m/coder_fast.py         enxuga o código dos circuitos
+p2m/edition.py            oficial ou Lab: nome e pastas (a única linha que muda entre os ramos)
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)

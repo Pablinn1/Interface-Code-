@@ -44,6 +44,6 @@ Target **Generic** → **Build**. A pasta `Bancada3_PI_Buck_codegen` é atualiza
 4. **Anti-windup**, `modo` = 2: compare `aw` = 1 com `aw` = 0. Sem anti-windup, a volta
    para 5 V atrasa, porque o integrador acumulou erro durante a saturação.
 5. **Conferir com a simulação:** com `modo` = 1 e a captura do item 3 na tela, role até *Comparar com o PLECS* e
-   clique em **Simular no PLECS e comparar** (só no Lab; veja o README principal).
+   clique em **Simular no PLECS e comparar** (veja o README principal).
 
 O D7 vai de 0 a 3,3 V, que equivale a 0 a 6,6 V no buck. Acima disso ele fica parado em 3,3 V.

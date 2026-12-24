@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .coder_reader import coder_bases, find_codegen_folder, read_coder_folder
+from .edition import SUFFIX
 from .emitter import emit
 from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
                         block_specs, complementary_pairs, freq_text, load_board, make_plan, pwm_in_pins,
@@ -138,15 +139,15 @@ def describe_coder(path: str | Path, sub: str | None = None, hint: str | None = 
 
 
 def default_output(proj: dict) -> str:
-    if proj.get("saida"):             # "_lab": nao escreve por cima da pasta do Coder Studio oficial
-        return proj["saida"].rstrip("/\\") + "_lab"
+    if proj.get("saida"):             # na Lab, outro fim: nao escreve por cima da pasta da oficial
+        return proj["saida"].rstrip("/\\") + SUFFIX
     first = block_specs(proj)[0]
     if first.get("tipo", "cscript") == "coder":
         stem = Path(first["pasta"]).name.removesuffix("_codegen")
     else:
         stem = Path(first["modelo"]).stem
     stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in stem)
-    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}_lab"
+    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}{SUFFIX}"
 
 
 def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path]:

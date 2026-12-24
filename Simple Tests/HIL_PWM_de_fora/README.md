@@ -4,13 +4,11 @@ A Nucleo se passa por um **buck de 24 V** e recebe o PWM por um **fio**, como re
 Para testar com uma placa só, o controlador roda nela também: o duty sai em PWM no **D7** e volta medido no
 **A0**. O controle não sabe se do outro lado do fio há um buck ou uma conta.
 
-**Só funciona no Coder Studio Lab.**
-
 **Buck (modelo médio):** 24 V, L 1 mH, C 100 µF, carga de 12 Ω, 25 kHz.
 
 ## Rodar na placa
 1. **Com a placa desligada do USB, ligue um fio do D7 ao A0.** Mais nada.
-2. No Coder Studio Lab: **Novo…** → *Buck que recebe o PWM por um fio*. Se você está lendo isto dentro do programa,
+2. No Coder Studio: **Novo…** → *Buck que recebe o PWM por um fio*. Se você está lendo isto dentro do programa,
    ele já está aberto.
 3. Passo 3 → **Compilar e gravar na placa** → **Abrir o painel ao vivo** → **Conectar** → **Armar**.
 4. No osciloscópio do painel: *Gatilho* `CTRL.y1.0`, *Nível* 11,9, *Borda* descida, **Iniciar**.
@@ -35,7 +33,7 @@ Para testar com uma placa só, o controlador roda nela também: o duty sai em PW
 ## Usar com outro controlador
 O bloco `CTRL` sai e o PWM vem da outra placa:
 1. Ligue o **GND** das duas placas e o PWM delas no **A0**. O sinal tem de ser de **0 a 3,3 V**.
-2. No passo 1 do Lab, remova o bloco `CTRL`. A entrada `PLANTA.d` continua em **PWM de fora**, pino A0.
+2. No passo 1, remova o bloco `CTRL`. A entrada `PLANTA.d` continua em **PWM de fora**, pino A0.
 3. Devolva a tensão ao controlador pelo **D9**: `vo` sai em PWM, com 33 V = 100 %. Ponha um filtro RC
    (ex.: 1 kΩ + 100 nF) e leia no ADC dele. O filtro atrasa: conte com isso no controle.
 4. Passo 2 → *Opções avançadas* → **Ligar as saídas sozinha ao energizar**, se quiser usar sem o painel.
