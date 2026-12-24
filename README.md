@@ -2,6 +2,9 @@
 
 ![Coder Studio](docs/logo_banner.svg)
 
+> **Dois ramos:** `main` é a versão oficial. `lab` é a cópia onde cada novidade é testada antes de entrar na oficial; ela
+> mostra a etiqueta **LAB** e usa configurações e pastas próprias (`p2m/edition.py`).
+
 Por **Yan Pablo**. (Antes chamado Coder_Gen. Pasta e linha de comando: `plecs2mcu`.)
 
 Leva para um microcontrolador STM32, sem STM32CubeIDE e sem o TSP da Plexim:
@@ -15,7 +18,8 @@ O motor gera o firmware (E/S + tarefa de tempo real), compila e grava a placa.
 
 Fase atual: motor validado + **interface gráfica**. Placas: **Nucleo-F401RE** e
 **Blue Pill (STM32F103C8)** – gravação e painel pelo ST-LINK V2 (paralelo)
-testados na placa; controle com saídas ligadas ainda não.
+testados na placa. O controle já foi testado em malha fechada com o conversor simulado (HIL); com um conversor
+real, ainda não.
 Testado na placa: Coder + C-Script juntos, um buck médio em malha fechada
 (PI discreto + função de transferência discreta) gerado pelo Coder, e frequência, fase e duty do PWM
 vindos do código.
@@ -23,8 +27,12 @@ vindos do código.
 Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
 sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
 
-**Exemplos prontos:** pasta [Simple Tests](Simple%20Tests/). Cada exemplo tem modelo, projeto
-e um README curto com o teste na placa.
+**Exemplos prontos:** botão **Novo…**. O programa abre uma cópia sua do exemplo, já ligada, em
+`Documentos\plecs2mcu` (na Lab, `Documentos\plecs2mcu Lab`), com o guia ao lado. Os originais ficam em [Simple Tests](Simple%20Tests/): cada um tem
+modelo, projeto e um README curto com o teste na placa.
+
+**Guia:** todo projeto com um `README.md` na mesma pasta ganha o botão **Guia** no alto da tela. Vale para os seus
+também: escreva o passo a passo do seu projeto e ele aparece ao lado.
 
 ## Interface
 
@@ -86,6 +94,23 @@ janela com três passos:
   contínuo, até 4,5 V de erro; discreto, menos de 0,0001 V. Circuito feito de componentes não usa essa
   regra (veja abaixo).
 
+#### Código em dia com o modelo
+
+O PLECS só refaz o código no *Build*. Se você mudar o circuito e esquecer, o programa avisa: o bloco ganha a
+etiqueta **código antigo?** e, ao gravar, ele pergunta antes. **Atualizar do PLECS** (passos 1 e 3) faz o *Build*
+e lê o código novo. Precisa do PLECS aberto com o XML-RPC ligado (*File → PLECS Preferences*, porta 1080).
+
+- O aviso olha o que decide aquele código: o desenho do subsistema, as variáveis da *Initialization* que ele usa e
+  os ajustes do Coder. Mudar o C-Script do controle ou arrastar um bloco não dispara nada.
+- O *Build* usa o modelo como está na tela do PLECS, mesmo sem salvar. Só roda com o target **Generic**: com o de uma
+  placa, o PLECS compilaria e gravaria por conta própria.
+- Se o modelo foi salvo logo depois do *Build* (até 30 s), aparece só uma observação: não dá para saber se algo mudou.
+- **C-Script:** a placa recebe o que está no arquivo. Com o PLECS aberto, o programa avisa se há mudanças não salvas e,
+  quando você salva, lê de novo sozinho.
+
+Medido na Nucleo, buck desenhado com o indutor trocado de 1 para 2 mH: com o código velho, 4 V de diferença para o
+PLECS; depois de atualizar, 0,00005 V.
+
 #### Planta feita de componentes (HIL)
 
 O circuito pode ser montado com componentes (fonte, R, L, C, medidores) em vez de funções de
@@ -107,11 +132,83 @@ transferência. Conferido com um buck médio de 12 V para 5 V:
   anterior do segundo. Para a simulação do PLECS ficar igual à placa, ponha um *Delay* de 1 passo
   na medida que vai para o controle.
 
+#### Circuito chaveado (vários pontos por período)
+
+Para ver o chaveamento, o circuito precisa ser calculado várias vezes em cada período do PWM. Exemplo
+pronto, com o bloco **PWM em fatias** para copiar: [Buck_desenhado](Simple%20Tests/Buck_desenhado/).
+
+- **Passo do Coder = período ÷ N** (N inteiro, até 100). O programa percebe sozinho e roda o circuito N
+  vezes por período; o controle roda uma vez. Sem `periodo` no projeto, vale o do bloco mais lento.
+- As entradas do circuito ficam paradas durante o período. O controle, os pinos e o painel recebem as
+  saídas do **primeiro ponto** (início do período), como um ADC sincronizado leria. No PLECS isso é um
+  *Delay* de um período na medida.
+- **Código enxugado.** O PLECS escreve o circuito com tabelas que servem para qualquer tamanho, e procurar
+  nelas custa mais que as contas. O programa lê as tabelas no PC e grava na placa só as contas, na
+  mesma ordem: o resultado é o mesmo, bit por bit (`docs/teste_enxuga.py`). O que não bater com o formato
+  conhecido fica como o PLECS escreveu. Para desligar: `"enxugar_coder": false`.
+- **Osciloscópio dentro do período**: a primeira opção da *Janela de tempo* mostra todos os pontos. A cada
+  período a placa confere se sobra tempo; se não sobrar, cancela a captura (o controle não para) e avisa.
+- **Medido na Nucleo** (buck de 25 kHz com PI, 5 pontos): 51 µs de cálculo com o código original, que não
+  cabe no período de 40 µs, e 15 µs com o enxugado. Com 10 pontos: 27 µs e 78 % de ocupação. Contra a
+  simulação do mesmo modelo no PLECS, em degraus de carga de 1 A (duas capturas de 409 pontos): diferença
+  menor que 0,0001 A e 0,0001 V.
+- **Limite:** com carga leve (corrente chegando a zero dentro do período) a tensão média erra: 0,1 V em
+  100 Ω e 0,9 V em 1 kΩ com 10 pontos.
+
 O projeto é salvo no mesmo `.json` usado pela linha de comando. A janela é uma
 página servida só para o próprio computador (127.0.0.1, com chave de acesso).
 Pode minimizar ou cobrir a janela à vontade: o programa continua segurando a placa enquanto
 ela existir. Ao fechá-la, a placa armada pelo painel desarma em uns 5 s e o programa encerra
 em uns 25 s. Se o programa cair, uma faixa vermelha avisa na tela.
+
+### Comparar a placa com o PLECS
+
+No painel, abaixo do osciloscópio, a seção **Comparar com o PLECS** desenha a curva da simulação por cima da
+captura e mostra a maior diferença de cada sinal.
+
+1. No modelo do PLECS, ligue num **Scope** os sinais que quer comparar. Para isto funcionar sozinho, ligue
+   uma vez no PLECS: *File → PLECS Preferences → XML-RPC interface*, porta 1080.
+2. Com a placa armada, faça uma captura no osciloscópio. Um gatilho num degrau ajuda a achar o instante.
+3. Escolha o modelo e o Scope e clique em **Simular no PLECS e comparar**. A linha fina é a placa; a faixa
+   clara da mesma cor é o PLECS.
+4. Confira a coluna *Curva do PLECS*: o programa liga os sinais pelo nome do bloco (a 3ª saída de `CTRL` é
+   `CTRL:3` no PLECS e `CTRL.y2` na placa) e, no circuito desenhado, pela semelhança. Dá para trocar.
+5. **Salvar figura** gera a imagem com a legenda e as diferenças; **Salvar dados** gera o CSV com as duas curvas.
+
+Com *Simular com os valores que estão na placa agora* marcado, um `Kp` mudado no painel vale também na
+simulação (só parâmetros de C-Script que sejam variáveis da *Initialization*). O modelo aberto no PLECS é usado
+como está na tela, mesmo sem salvar, e não é alterado.
+
+Sem o XML-RPC, exporte o Scope para CSV no PLECS e use **Abrir curva**. Serve também uma captura salva pelo
+painel, para comparar a placa com ela mesma em outro dia.
+
+**O que a comparação não vê:** o instante zero da placa não tem relação com o da simulação, então o programa
+desliza a captura, de período em período (de ponto em ponto, se ela for dentro do período), até onde a
+diferença é menor. Um atraso igual em todos os sinais não aparece; um sinal atrasado em relação aos outros, sim.
+Os botões *1 período* (ou *1 ponto*) mostram quanto a diferença cresce fora do lugar.
+
+Se o PLECS estiver com uma janela aberta esperando resposta (recuperar um modelo, salvar), ele não simula: depois de
+8 s a tela avisa e oferece **Desistir**.
+
+**Medido na Nucleo** (24/12, 25 kHz), maior diferença na tensão: buck chaveado em C-Script 0,00003 V, também depois de
+mudar o `Kp` no painel; buck desenhado 0,000016 V, dentro do período (10 pontos) e na partida.
+
+### Relatório do teste
+
+Com uma captura na tela, **Salvar relatório** (no fim do painel) cria a pasta
+`relatorios\<data> <título>`, ao lado do projeto, com tudo para mostrar e para repetir o teste:
+
+| Arquivo | O que tem |
+|---|---|
+| `relatorio.pdf` | maior diferença para o PLECS, gráfico, tabela por sinal, condições (placa, período, ocupação), ligações, parâmetros na hora da captura e o código dos C-Scripts |
+| `relatorio.html` | o mesmo, para o navegador |
+| `grafico.png` | a figura, com legenda |
+| `dados.csv` | as amostras da placa e as da simulação |
+| `projeto/` | cópia do projeto, dos modelos do PLECS e do código gerado |
+
+Faça a comparação com o PLECS antes, para ela entrar no relatório; sem ela, saem só as medidas da placa. Os
+parâmetros mudados pelo painel aparecem em negrito. O PDF é feito pelo Edge, que já vem no Windows; sem ele, abra o
+`.html` e use *Imprimir*. Um relatório feito com o simulador avisa isso no alto da página.
 
 ## Placas
 
@@ -189,7 +286,7 @@ Outros caminhos: `"ferramentas"` no projeto ou em `%USERPROFILE%\.plecs2mcu\inte
 Todos os blocos rodam na mesma tarefa, na ordem das ligações (quem fornece
 primeiro). Se houver laço entre blocos, a ligação que fecha o laço usa o valor
 do passo anterior (a tela avisa). O código do Coder precisa ter o mesmo período
-da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
+da tarefa, ou um que caiba nele um número inteiro de vezes (veja "Circuito chaveado"). Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 `"sinal": 0`) continuam abrindo.
 
 | Campo | Significado |
@@ -199,6 +296,7 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | entrada `bloco` | recebe a saída `origem` de outro bloco no mesmo período (sem pino) |
 | entrada `analogica` | ADC; o C-Script recebe `tensão_no_pino × escala + offset` (unidades reais); `limite` `[mín, máx]` (unidades reais, `null` = sem) para tudo se sair da faixa com a placa armada |
 | entrada `digital` | 0/1; opções `invertido`, `resistor` (`pull-up`/`pull-down`). Botão azul da Nucleo: `PC13` (aí ele deixa de desarmar a placa) |
+| entrada `pwm` | mede um PWM de fora com um timer: `medir` `duty` (0 a 1, padrão) ou `frequencia` (Hz); `freq_min` (Hz, padrão 2000), `freq_varia`, `invertido`, `resistor` (veja "PWM de fora") |
 | saída `analogica` | tensão média por PWM + filtro RC; `faixa` = valores que viram 0 % e 100 % |
 | saída `pwm` | duty direto (faixa padrão 0..1), `portadora` `triangular` (padrão) ou `dente` |
 | saída `pwm_complementar` | braço de duas chaves no TIM1: `pino` (CHx, chave de cima) + `pino_n` (CHxN, chave de baixo) + `tempo_morto` (s, obrigatório); `faixa`, `freq_pwm`, `portadora` e `sincronizar` como no `pwm` (veja abaixo) |
@@ -207,8 +305,9 @@ da tarefa. Projetos antigos de um C-Script só (`"modelo"`/`"cscript"` na raiz,
 | `sincronizar` | (numa saída PWM triangular) `vale` ou `pico`: este PWM comanda a tarefa e o ADC (veja abaixo) |
 | `break` | `{"pino": "PB12", "ativo": "baixo", "resistor": "pull-up"}`: entrada de falha que desliga o PWM do TIM1 por hardware (veja abaixo) |
 | saída `digital` | liga se o valor passar de `limiar` (padrão 0,5) |
-| `periodo` | período da tarefa (s); padrão: o do bloco Coder, senão o do primeiro bloco. O *Sample time* do C-Script pode ser número, conta (`1/25e3`) ou variável das linhas simples `nome = conta` da *Initialization*; o que não der para ler, digite aqui |
-| `parametros` | (no bloco C-Script) valores que dependem do workspace do PLECS |
+| `periodo` | período da tarefa (s); padrão: o do bloco mais lento, se o passo de cada Coder couber nele um número inteiro de vezes; senão, o do bloco Coder. O *Sample time* do C-Script pode ser número, conta (`1/25e3`) ou variável da *Initialization* |
+| `enxugar_coder` | `false` = grava o código dos circuitos como o PLECS escreveu; padrão `true` |
+| `parametros` | (no bloco C-Script) valores dos parâmetros. Sem eles, valem os do próprio modelo (*Initialization*: linhas simples `nome = conta`); o que não der para ler, a tela pede |
 | `forcar_float` | troca `double` por `float` nos C-Scripts, também nos de dentro do código do Coder (o FPU do Cortex-M4 só faz `float`); padrão `true`. Não mexe num modelo do Coder gerado em `double`: aí a tela avisa |
 | `parar_se_estourar` | desliga as saídas se o cálculo não couber no período; padrão `true` |
 | `armar_ao_ligar` | liga as saídas sozinha ao energizar (HIL, uso sem PC); padrão `false`: parte desarmada |
@@ -367,6 +466,40 @@ UCC27211, módulos com HIN/LIN). Como armar liga a chave de baixo na hora (com d
 0), num conversor síncrono com o capacitor de saída já carregado ela o descarrega:
 parta com tensão de saída em zero ou suba a referência em rampa.
 
+### PWM de fora (HIL com outro controlador)
+
+A função de entrada **PWM de fora** mede o duty ou a frequência de um PWM que chega num pino. Serve para a
+placa imitar um conversor diante de outro controlador. Exemplo pronto:
+[HIL_PWM_de_fora](Simple%20Tests/HIL_PWM_de_fora/).
+
+- **Pinos:** canal 1 ou 2 de um timer, e o timer fica só para isso. Na Nucleo prefira **A0 ou A1** (TIM5, 32
+  bits): não tiram nenhuma saída PWM. Duty e frequência podem vir do mesmo pino, em duas entradas.
+- **Sinal:** 0 a 3,3 V, com o GND das duas placas ligado e **sem filtro RC**. *Invertido* conta o tempo em
+  0 V (optoacoplador que inverte). O resistor interno faz o pino solto ler duty 0.
+- **0 % e 100 %:** sem bordas por mais de um período, o duty passa a ser o nível do pino (0 ou 1) e a
+  frequência vira 0. *Menor frequência*: abaixo dela o sinal conta como parado.
+- **Portadora triangular ou dente de serra**, tanto faz. O duty é o tempo ligado do último pulso dividido pelo
+  período médio, porque na triangular a distância entre subidas muda junto com o duty.
+- **Frequência variável (LLC):** marque *A frequência do PWM muda*. Aí vale o último período, sem média.
+- **Salto de frequência** de mais de 1,5 vez para baixo: a placa leva de 4 a 10 períodos (do PWM ou da tarefa, o que
+  for maior) para reconhecer. Até lá o duty lido não vale.
+- **Atraso:** o duty vale depois que o pulso termina, então chega até 1 período do PWM + 1 da tarefa depois.
+- **Custo:** não há interrupção por borda; a tarefa só lê os registradores.
+
+**Medido na placa** (Nucleo, um fio do D7 ao A0; a própria placa gera e confere):
+- duty e frequência de 2,5 a 100 kHz, em 9 combinações, com 0 % e 100 %: diferença de **0 contagens** do timer
+  (12 ns); idem no sentido inverso, com um timer de 16 bits (D7);
+- duty sorteado a cada poucos períodos, com 0 % e 100 % no meio: 0 erros em 1.578.900 conferências;
+- malha fechada pelo fio (exemplo acima) contra o PLECS: até 0,008 V nos degraus de 12 para 8 V e 0,03 V na
+  partida. Um pulso menor que 0,1 µs não é visto.
+
+`docs/teste_pwmin.py` roda o código do firmware contra um modelo do timer, com bordas caindo no meio da leitura e
+duty, frequência, 0 % e 100 % sorteados. Em 16 casos e dez sorteios (64 milhões de leituras), 12 erradas, todas logo
+depois de uma parada ou salto que imita outra frequência. Só dividir os dois registradores erra 23 %. Limites:
+- tarefa muito mais lenta que o PWM (25 vezes) num timer de 16 bits: 1 leitura errada em 4 mil, se ele ficar
+  entrando e saindo de 0/100 %. No A0 e no A1 isso não acontece;
+- com frequência variável, o primeiro pulso depois de uma parada usa o período de antes dela.
+
 ### Frequência e fase pelo código
 
 Para conversores ressonantes (LLC), ponte completa *phase-shift* e DAB: além do duty, o código pode
@@ -503,8 +636,14 @@ plecs2mcu.py              linha de comando
 interface.py, ui/         interface grafica (servidor local + HTML)
 p2m/service.py            funcoes comuns a interface e linha de comando
 p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
-p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
+p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
+p2m/plecs_cmp.py          compara a captura da placa com a curva do PLECS (XML-RPC, .trace ou CSV)
+p2m/report.py             relatório do teste: PDF, figura, dados e cópia do projeto
+p2m/examples.py           lista de exemplos e a cópia de um deles para a pasta da pessoa
+p2m/plecs_sync.py         avisa quando o código do Coder está velho e pede o Build ao PLECS
+p2m/coder_fast.py         enxuga o código dos circuitos
+p2m/edition.py            oficial ou Lab: nome e pastas (a única linha que muda entre os ramos)
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
 p2m/emitter.py            geração do código (E/S, C-Scripts, cópia do Coder, p2m_model.c)
@@ -515,11 +654,18 @@ boards/*.json             banco de placas
 families/stm32f4/         firmware da família F4 (registradores, sem HAL)
 families/stm32f1/         firmware da família F1 (Blue Pill)
 runtime/p2m_cscript.h     macros do C-Script reimplementadas
+runtime/p2m_pwmin.h       medida de um PWM de fora (as duas famílias)
 runtime/p2m_pwmvar.h      frequência e fase do PWM vindas do código (as duas famílias)
 runtime/p2m_float.h       troca de double por float (forcar_float)
 cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
-docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
+docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
+docs/teste_atualizar.py   testa o aviso de código velho
+docs/teste_relatorio.py   testa o relatório (com `pdf`, também o PDF)
+docs/teste_exemplos.py    confere os exemplos do botão Novo
+docs/teste_comparar.py    testa a comparação com o PLECS
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
+docs/teste_pwmin.py       testa no PC a medida do PWM de fora (requer gcc, clang ou MATLAB)
+docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
 ```

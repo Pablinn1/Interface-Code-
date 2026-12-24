@@ -78,6 +78,7 @@ function go(n) {
   $$(".page").forEach(p => p.classList.toggle("active", +p.dataset.page === n));
   updateSteps();
   if (n === 4) enterLive();
+  else syncCheck();
 }
 
 function updateSteps() {
@@ -128,6 +129,7 @@ async function addBlock(spec) {
   S.sel = S.blocks.length - 1; S.codeTab = null;
   syncCfg(); markDirty();
   renderBlocks(); renderWiring(); scheduleValidate();
+  syncCheck();
   return true;
 }
 
@@ -140,13 +142,15 @@ function removeBlock(i) {
   renderBlocks(); renderWiring(); scheduleValidate();
 }
 
-async function reloadBlock(i) {
+async function reloadBlock(i, quiet = false) {
   const old = S.blocks[i];
   const r = await describeBlocks([Object.assign({ nome: old.name, parametros: old.paramVals }, old.spec)]);
   if (!r) return;
   S.blocks[i] = Object.assign(r[0], { name: old.name });
   syncCfg(); renderBlocks(); renderWiring(); scheduleValidate();
+  if (quiet) { S.blocks[i].sync = old.sync; return; }
   toast(`Bloco ${old.name} lido de novo`);
+  syncCheck();
 }
 
 async function loadModel(path) {
@@ -213,11 +217,12 @@ function renderBlocks() {
       `<span class="chip in">${b.inputs.length} entrada${b.inputs.length === 1 ? "" : "s"}</span>`,
       `<span class="chip out">${b.outputs.length} saída${b.outputs.length === 1 ? "" : "s"}</span>`,
       b.ts ? `<span class="chip">${fmt(b.ts * 1e6)} µs · ${fmt(1 / b.ts / 1e3)} kHz</span>` : b.problems.length ? "" : `<span class="chip">período: o do passo 2</span>`,
+      syncChip(b),
       ...b.problems.map(p => `<span class="chip bad">${esc(p)}</span>`),
     ].join("");
     return `<div class="card${i === S.sel ? " sel" : ""}" data-blk="${i}"><button class="rm" data-rm="${i}" title="Remover bloco">×</button>` +
       `<h3>${esc(b.name)}</h3><div class="path">${esc(b.label || "")}</div><div class="chips">${chips}</div></div>`;
-  }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo.</div>`;
+  }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo, ou <button class="link" id="linkExamples">comece de um exemplo pronto</button>.</div>`;
   renderBlockDetail();
   renderPick();
   renderCoderPick();
@@ -229,13 +234,14 @@ function renderBlockDetail() {
   if (!b) { box.innerHTML = ""; return; }
   let h = `<div class="panel"><div class="row">` +
     `<label class="field"><span>Nome do bloco</span><input id="blkName" value="${esc(b.name)}" spellcheck="false"></label>` +
-    `<button id="blkReload">Ler de novo</button>` +
+    `<button id="blkReload">Ler de novo</button>` + syncButton(b) +
     `<span class="hint" style="align-self:center">${b.kind === "coder"
-      ? "Depois de gerar o código de novo no PLECS, clique em “Ler de novo”."
-      : "Mudou o C-Script no PLECS? Salve o .plecs e clique em “Ler de novo”."}</span></div>`;
+      ? "Mudou o circuito? “Atualizar do PLECS” faz o Build e lê o código novo."
+      : "Mudou o C-Script no PLECS? Salve o modelo (Ctrl+S): o programa lê de novo sozinho."}</span></div>`;
   if (b.problems.length)
     h += msgBox("err", "<b>Este bloco ainda não pode ir para a placa:</b><ul>" + b.problems.map(p => `<li>${esc(p)}</li>`).join("") + "</ul>");
   if (b.warnings && b.warnings.length) h += msgBox("warn", b.warnings.map(esc).join("<br>"));
+  h += syncDetail(b);
   if (b.kind === "coder" && b.info)
     h += `<p class="hint">Pasta: <code>${esc(b.info.folder)}</code> · arquivos: ${esc(b.info.files.join(", "))} · ponto flutuante: ${esc(b.info.float_type)}</p>`;
   const secs = Object.keys(b.code || {});
@@ -249,8 +255,8 @@ function renderBlockDetail() {
     h += `<div style="margin-top:12px"><b>Parâmetros do bloco</b><table class="params">` + b.params.map((p, k) => {
       if (p.value) return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td>= ${esc(p.value.join(", "))}</td></tr>`;
       const v = b.paramVals[p.expr] ?? "";
-      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="valor (ex.: 0,01 ou [1 2 3])"></td>` +
-        `<td class="hint">vem do workspace do PLECS: informe o número</td></tr>`;
+      return `<tr><td>${k + 1}.</td><td><code>${esc(p.expr)}</code></td><td><input class="param${v === "" && !p.model ? " bad" : ""}" data-expr="${esc(p.expr)}" value="${esc(v)}" placeholder="${p.model ? esc(p.model.join(" ")) : "valor (ex.: 0,01 ou [1 2 3])"}"></td>` +
+        `<td class="hint">${p.model ? "valor definido no modelo do PLECS; digite outro se quiser mudar só na placa" : "vem do workspace do PLECS: informe o número"}</td></tr>`;
     }).join("") + "</table></div>";
   }
   box.innerHTML = h + "</div>";
@@ -303,6 +309,7 @@ async function openProject(path) {
   const p = r.project;
   resetAll();
   S.projectPath = r.path;
+  loadGuide();
   await setBoard(p.placa || "nucleo_f401re");
   const blocks = await describeBlocks(p.blocos || []);
   if (!blocks) return;
@@ -331,7 +338,7 @@ async function saveProject(as) {
   }
   const r = await api("save_project", { path, project: buildProject() });
   if (r.error) { toast(r.error.message); return false; }
-  S.projectPath = r.path; S.dirty = false; updateSteps();
+  S.projectPath = r.path; loadGuide(); S.dirty = false; updateSteps();
   toast("Projeto salvo");
   scheduleValidate();
   return true;
@@ -347,7 +354,9 @@ function renderRunSummary() {
     <div class="stat"><div class="k">Blocos (ordem)</div><div class="v" style="font-size:15px">${esc(v.order.join(" → "))}</div></div>
     <div class="stat"><div class="k">Placa</div><div class="v" style="font-size:15px">${esc(v.board)}</div></div>
     <div class="stat"><div class="k">Período</div><div class="v">${fmt(v.budget_us)} µs</div></div>
-    <div class="stat"><div class="k">Frequência da tarefa</div><div class="v">${fmt(v.freq_khz)} kHz</div></div></div>`;
+    <div class="stat"><div class="k">Frequência da tarefa</div><div class="v">${fmt(v.freq_khz)} kHz</div></div>` +
+    v.blocks.filter(b => b.points > 1).map(b => `<div class="stat"><div class="k">Pontos por período (${esc(b.name)})</div>` +
+      `<div class="v">${b.points}</div><div class="sub">um a cada ${fmt(v.budget_us / b.points)} µs</div></div>`).join("") + `</div>`;
   h += `<table class="sum">` + v.rows.map(r => r.dir === "link"
     ? `<tr><td><code>${esc(r.src)}</code></td><td class="arrow">→</td><td><code>${esc(r.sig)}</code></td><td class="hint">${esc(r.desc)}</td></tr>`
     : r.dir === "in"
@@ -368,6 +377,7 @@ function renderRunSummary() {
 }
 
 async function run(action) {
+  if (action === "gravar" && !(await syncBeforeFlash())) return;
   const r = await api("run", { action, project: buildProject(), project_path: S.projectPath });
   if (r.error) { $("#jobBox").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
   S.job = r; renderJob();
@@ -400,7 +410,9 @@ function renderJob() {
     const fp = r.flash / (r.flash_kb * 1024) * 100, rp = r.ram / (r.ram_kb * 1024) * 100;
     h += `<div class="summary-grid">
       <div class="stat"><div class="k">Flash usada</div><div class="v">${fmt(r.flash / 1024)} KB <span class="hint">de ${r.flash_kb} KB</span></div><div class="bar"><div style="width:${Math.max(fp, 1)}%"></div></div></div>
-      <div class="stat"><div class="k">RAM usada</div><div class="v">${fmt(r.ram / 1024)} KB <span class="hint">de ${r.ram_kb} KB</span></div><div class="bar"><div style="width:${Math.max(rp, 1)}%"></div></div></div></div>`;
+      <div class="stat"><div class="k">RAM usada</div><div class="v">${fmt(r.ram / 1024)} KB <span class="hint">de ${r.ram_kb} KB</span></div><div class="bar"><div style="width:${Math.max(rp, 1)}%"></div></div></div>` +
+      ((r.summary && r.summary.fast) || []).map(([n, t]) => `<div class="stat"><div class="k">Circuito ${esc(n)}</div>` +
+        `<div class="sub">${esc(t)}</div></div>`).join("") + `</div>`;
     h += j.action === "gravar"
       ? msgBox("ok", "<b>Pronto! Gravou e a placa já ligou.</b> " + (r.summary && r.summary.auto_arm
         ? "As saídas ligam sozinhas (opção avançada do passo 2)."
@@ -481,16 +493,14 @@ function bind() {
   $("#optStop").onchange = e => { S.opts.stop = e.target.checked; markDirty(); };
   $("#optArm").onchange = e => { S.opts.arm = e.target.checked; markDirty(); scheduleValidate(); };
   $("#optOut").onchange = e => { S.opts.out = e.target.value.trim(); markDirty(); scheduleValidate(); };
+  bindSync();
   $("#btnBuild").onclick = () => run("compilar");
   $("#btnFlash").onclick = () => run("gravar");
   $("#jobBox").addEventListener("click", e => {
     if (e.target.id === "btnLive") go(4);
     if (e.target.id === "btnFolder") api("open_folder", { path: e.target.dataset.path }).then(r => r.error && toast(r.error.message));
   });
-  $("#btnNew").onclick = () => {
-    if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
-    resetAll(); renderBlocks(); renderWiring(); renderValidation(); go(1);
-  };
+  bindExamples();
   $("#btnOpen").onclick = async () => {
     if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
     const r = await api("browse", { kind: "json", initial: S.projectPath || "" });
@@ -513,6 +523,7 @@ async function init() {
   /* placa padrao de um projeto novo: a Nucleo-F401RE (a primeira do acervo) */
   const def = r.boards.find(b => b.id === "nucleo_f401re") || r.boards[0];
   await setBoard(def.id);
+  bindReport(r.report_author);
   if (r.last_project) {
     $("#modelMsg").innerHTML = msgBox("info", `Último projeto: <button class="link" id="openLast">${esc(r.last_project)}</button>`);
     $("#openLast").onclick = () => openProject(r.last_project);

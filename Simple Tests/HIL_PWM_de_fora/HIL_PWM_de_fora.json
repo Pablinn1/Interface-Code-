@@ -1,0 +1,17 @@
+{
+  "placa": "nucleo_f401re",
+  "blocos": [
+    {"nome": "CTRL", "tipo": "cscript", "modelo": "HIL_PWM_de_fora.plecs", "cscript": "CTRL"},
+    {"nome": "PLANTA", "tipo": "coder", "pasta": "HIL_PWM_de_fora_codegen", "subsistema": "PLANTA"}
+  ],
+  "entradas": [
+    {"sinal": "CTRL.u0.0", "funcao": "bloco", "origem": "PLANTA.vo"},
+    {"sinal": "CTRL.u1.0", "funcao": "bloco", "origem": "PLANTA.iL"},
+    {"sinal": "PLANTA.d", "funcao": "pwm", "pino": "A0", "medir": "duty", "resistor": "pull-down"}
+  ],
+  "saidas": [
+    {"sinal": "CTRL.y0.0", "funcao": "pwm", "pino": "D7", "freq_pwm": 25000, "sincronizar": "vale"},
+    {"sinal": "PLANTA.vo", "funcao": "analogica", "pino": "D9", "faixa": [0, 33], "freq_pwm": 20000}
+  ],
+  "parar_se_estourar": true
+}

@@ -1,0 +1,7 @@
+{
+  "ordem": 1,
+  "titulo": "Multiplicador de tensão",
+  "projeto": "Multiplicador de Tensão.json",
+  "resumo": "O primeiro teste: a placa lê uma tensão, multiplica por k e devolve em outro pino. É um C-Script só.",
+  "precisa": "3 resistores de 1 kΩ, fios e um multímetro"
+}

@@ -27,6 +27,10 @@ PLECS Coder. Para gravar um projeto pronto, basta o Coder Studio.
 ### 1. Baixar o Coder Studio
 No GitHub do projeto: **Code → Download ZIP** e extraia numa pasta sua (ex.:
 `Documentos\Coder Studio`). Ou, com git: `git clone https://github.com/Pablinn1/Interface-Code-.git`.
+
+A versão oficial já tem tudo. **Só para experimentar as novidades (versão Lab)**, escolha antes o ramo **`lab`** no botão que mostra `main`. Com git:
+`git clone -b lab https://github.com/Pablinn1/Interface-Code-.git`. Aberta, ela mostra a etiqueta **LAB**.
+
 Espaços e acentos no caminho não atrapalham.
 
 ### 2. Python e pyserial

@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 
 from .coder_reader import coder_bases, find_codegen_folder, read_coder_folder
+from .edition import SUFFIX
 from .emitter import emit
 from .generator import (DEAD_MAX_TICKS, ROOT, SYNC_DESC, ConfigError, Plan, _cs_names, project_path,
-                        block_specs, complementary_pairs, freq_text, load_board, make_plan,
+                        block_specs, complementary_pairs, freq_text, load_board, make_plan, pwm_in_pins,
                         numeric_param, param_exprs, pick_cscript)
 from .plecs_reader import find_cscripts
+from .plecs_vars import evaluate
 
 
 # ------------------------------------------------------------------ placas
@@ -36,6 +38,7 @@ def describe_board(board_id: str) -> dict:
                 soft[p] = reserved.pop(p)
     pwm_n, brk = b.get("pwm_out_n", {}), b.get("break_in", {})
     pairs = complementary_pairs(b)
+    meas, own = pwm_in_pins(b), b.get("pwm_in", {})
     btn = b.get("button")
     pins = set(conn_of) | set(b["analog_in"]) | set(b["pwm_out"]) | set(pwm_n) | set(brk) | ({btn} - {None})
 
@@ -53,6 +56,8 @@ def describe_board(board_id: str) -> dict:
             adc=b["analog_in"].get(p),
             pwm=f"{pw['timer']} CH{pw['ch']}" if pw else None,
             pwm_timer=pw["timer"] if pw else None,
+            pwm_in=f"{meas[p]['timer']} CH{meas[p]['ch']}" if p in meas else None,
+            pwm_in_free=p in own,                         # timer que nao tira nenhuma saida PWM
             pwm_n=pairs.get(p, []),                       # pinos que podem ser o CHxN deste
             n_of=f"{n['timer']} CH{n['ch']}N" if n else None,
             brk=f"{brk[p]['timer']} BKIN" if p in brk else None,
@@ -101,7 +106,7 @@ def describe_model(path: str | Path) -> dict:
             d["problems"].append(str(e))
         d["warnings"] = [] if d["ts"] else [
             f"Nao consegui ler o Sample time ('{c.params.get('Ts', '').strip()}'): vale o periodo digitado no passo 2."]
-        d["params"] = [dict(expr=p, value=numeric_param(p)) for p in param_exprs(c)]
+        d["params"] = [dict(expr=p, value=numeric_param(p), model=evaluate(p, c.vars)) for p in param_exprs(c)]
         d["code"] = {k: v for k, v in c.code.items() if v and v.strip()}
         d["code_lines"] = sum(v.count("\n") + 1 for v in d["code"].values())
         out.append(d)
@@ -134,23 +139,36 @@ def describe_coder(path: str | Path, sub: str | None = None, hint: str | None = 
 
 
 def default_output(proj: dict) -> str:
-    if proj.get("saida"):
-        return proj["saida"]
+    if proj.get("saida"):             # na Lab, outro fim: nao escreve por cima da pasta da oficial
+        return proj["saida"].rstrip("/\\") + SUFFIX
     first = block_specs(proj)[0]
     if first.get("tipo", "cscript") == "coder":
         stem = Path(first["pasta"]).name.removesuffix("_codegen")
     else:
         stem = Path(first["modelo"]).stem
     stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in stem)
-    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}"
+    return f"build_{stem}_{proj.get('placa', 'nucleo_f401re')}{SUFFIX}"
 
 
 def prepare(proj: dict, proj_dir: Path) -> tuple[Plan, Path]:
     """Valida o projeto e gera o codigo. Retorna (plano, pasta de saida)."""
     plan = make_plan(proj, proj_dir)
     out = proj_dir / default_output(proj)
-    emit(plan, out, proj.get("forcar_float", True), proj.get("parar_se_estourar", True))
+    emit(plan, out, proj.get("forcar_float", True), proj.get("parar_se_estourar", True),
+         proj.get("enxugar_coder", True))
     return plan, out
+
+
+def fast_text(plan: Plan) -> list[tuple[str, str]]:
+    """O que o programa fez com o codigo de cada circuito: [(bloco, texto)] (so depois de gerar)."""
+    out = []
+    for name, r in plan.fast.items():
+        t = f"enxugado, mesmo resultado e bem mais rápido: {r.terms} contas" if r.changed else \
+            "ficou como o PLECS escreveu"
+        if r.changed and r.topologies > 1:
+            t += f", {r.topologies} estados das chaves"
+        out.append((name, t + (f" ({'; '.join(r.kept)})" if r.kept else "")))
+    return out
 
 
 def plan_summary(plan: Plan) -> dict:
@@ -168,6 +186,12 @@ def plan_summary(plan: Plan) -> dict:
         res = {1: ", pull-up interno", 2: ", pull-down interno"}.get(d["pull"], "")
         rows.append(dict(sig=d["sig"].name, pin=d["pin"], dir="in", desc="entrada digital" + res +
                          (", invertida (pino em 0 V lê 1)" if d["invert"] else "")))
+    for q in plan.pwmin:
+        for what, name in (("duty", "duty (0 a 1)"), ("frequencia", "frequência (Hz)")):
+            if q[what]:
+                rows.append(dict(sig=q[what].name, pin=q["pin"], dir="in", desc=(
+                    f"PWM de fora: mede {name} com o {q['timer']}, de {q['fmin']:g} Hz para cima, "
+                    f"em passos de {q['tick'] * 1e9:.0f} ns, {q['res']}" + (", invertido" if q["invert"] else "") + (", frequência variável" if q["vary"] else ""))))
     for dst, src in plan.links:
         rows.append(dict(sig=dst.name, pin=None, src=src.name, dir="link",
                          desc="ligação entre blocos"))
@@ -208,11 +232,11 @@ def plan_summary(plan: Plan) -> dict:
         rows.append(dict(sig="break", pin=br["pin"], dir="in",
                          desc=f"proteção por hardware: ativo em nível {br['level']} ({br['res']}) "
                               f"desliga as saídas do {br['timer']} na hora e para a placa"))
-    blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label) for bl in plan.blocks]
+    blocks = [dict(name=bl.name, kind=bl.kind, label=bl.label, points=bl.sub) for bl in plan.blocks]
     order = [plan.blocks[k].name for k in plan.order]
     return dict(label=plan.label, blocks=blocks, order=order, board=b["name"], ts=plan.ts,
                 freq_khz=1 / plan.ts / 1e3, budget_us=plan.ts * 1e6,
-                rows=rows, warnings=list(plan.warnings), led=plan.led,
+                rows=rows, warnings=list(plan.warnings), led=plan.led, fast=fast_text(plan),
                 auto_arm=plan.auto_arm, button=plan.button,
                 brk=plan.brk["pin"] if plan.brk else None,
                 complementary=any(p.get("npin") for p in plan.pwm), uart_off=plan.uart_off)

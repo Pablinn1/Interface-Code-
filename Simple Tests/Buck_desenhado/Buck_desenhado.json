@@ -1,0 +1,17 @@
+{
+  "placa": "nucleo_f401re",
+  "blocos": [
+    {"nome": "CTRL", "tipo": "cscript", "modelo": "Buck_desenhado.plecs", "cscript": "CTRL"},
+    {"nome": "PLANTA", "tipo": "coder", "pasta": "Buck_desenhado_codegen", "subsistema": "PLANTA"}
+  ],
+  "entradas": [
+    {"sinal": "CTRL.u0.0", "funcao": "bloco", "origem": "PLANTA.vo"},
+    {"sinal": "CTRL.u1.0", "funcao": "bloco", "origem": "PLANTA.iL"},
+    {"sinal": "PLANTA.d", "funcao": "bloco", "origem": "CTRL.y0.0"},
+    {"sinal": "PLANTA.i_extra", "funcao": "bloco", "origem": "CTRL.y1.0"}
+  ],
+  "saidas": [
+    {"sinal": "PLANTA.vo", "funcao": "analogica", "pino": "D9", "faixa": [0, 33], "freq_pwm": 20000}
+  ],
+  "parar_se_estourar": true
+}

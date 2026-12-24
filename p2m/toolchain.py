@@ -6,8 +6,10 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .coder_fast import MARK
 from .generator import ConfigError
 
 HOME = Path.home()
@@ -281,13 +283,21 @@ def build(board: dict, out: Path, settings: dict, name: str = "firmware") -> dic
     sources = sorted(out.glob("*.c")) + [c for d in blk_dirs for c in sorted(d.glob("*.c"))] \
         + [system_c, startup]
     objs, log_all = [], ""
-    for src in sources:
-        src = Path(src)
+
+    def compile_one(src: Path):
         sub = src.parent.name + "__" if src.parent.name.startswith("blk_") else ""
         obj = objdir / (sub + src.stem + ".o")
         extra = ["-fsingle-precision-constant", "-Wdouble-promotion"] \
             if src.name.startswith("cscript_") else []
-        rc, log = _run([tools["gcc"], *cflags, *extra, "-c", src, "-o", obj])
+        if sub and src.suffix == ".c" and MARK in src.read_text(encoding="utf-8", errors="replace")[:200]:
+            # variaveis juntas: menos enderecos para carregar; -O3: mais rapido no laco dos pontos (medido);
+            # sem trocar copias por memcpy: o da biblioteca copia byte a byte
+            extra += ["-fno-data-sections", "-O3", "-fno-tree-loop-distribute-patterns"]
+        return src, sub, obj, _run([tools["gcc"], *cflags, *extra, "-c", src, "-o", obj])
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
+        results = list(pool.map(compile_one, map(Path, sources)))
+    for src, sub, obj, (rc, log) in results:        # na ordem de sempre: o registro sai igual
         log_all += log
         if rc:
             (out / "build_log.txt").write_text(log_all, encoding="utf-8")

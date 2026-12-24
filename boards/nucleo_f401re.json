@@ -54,6 +54,10 @@
     "PB8":  {"timer": "TIM4", "ch": 3, "af": 2},
     "PB9":  {"timer": "TIM4", "ch": 4, "af": 2}
   },
+  "pwm_in": {
+    "PA0": {"timer": "TIM5", "ch": 1, "af": 2, "bits": 32},
+    "PA1": {"timer": "TIM5", "ch": 2, "af": 2, "bits": 32}
+  },
   "pwm_out_n": {
     "PA7":  {"timer": "TIM1", "ch": 1, "af": 1},
     "PB13": {"timer": "TIM1", "ch": 1, "af": 1},

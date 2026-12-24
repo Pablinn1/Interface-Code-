@@ -125,6 +125,12 @@ function startPolling() {
     if (!r.error) {
       L.st = r;
       noteTele(r.tele);
+      if (L.running && L.fineSeen !== undefined && r.fine_refused > L.fineSeen) {
+        L.fineSeen = r.fine_refused; L.running = false;
+        const coarse = [...$("#scWin").options].find(o => +o.value >= 1);
+        if (coarse) $("#scWin").value = coarse.value;
+        toast("Não sobra tempo no período para gravar todos os pontos: voltei para uma amostra por período.");
+      }
       if (r.scope_seq !== L.seq) await fetchScope();
       /* captura pedida que se perdeu (byte perdido na serial, placa reiniciada): pede de novo */
       else if (L.running && !r.armed && L.st === r && Date.now() - L.armedAt > 1500) await armScope();
@@ -170,6 +176,7 @@ function renderLive() {
   renderScopeControls();
   renderScopeState();
   renderScopeStats();
+  renderReport();
   renderParams();
   $("#liveLog").textContent = (st.log || []).join("\n") || "(nenhuma)";
 }
@@ -275,10 +282,12 @@ function renderScopeControls() {
   L.progKey = key;
   if (changed) { L.hist = []; L.levelAuto = true; }
   const curWin = changed ? "" : $("#scWin").value;
-  $("#scWin").innerHTML = DECIMS.map(d =>
-    `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(d * info.ts)})</option>`).join("");
+  /* circuito com varios pontos por periodo: a primeira janela mostra todos eles (valor < 1 periodo) */
+  const wins = [...(info.points > 1 ? [1 / info.points] : []), ...DECIMS];
+  $("#scWin").innerHTML = wins.map(d =>
+    `<option value="${d}">${fmtT(info.n * d * info.ts)}  (amostra a cada ${fmtT(+(d * info.ts).toPrecision(6))}${d < 1 ? ", dentro do período" : ""})</option>`).join("");
   const def = DECIMS.find(d => info.n * d * info.ts >= 0.04) || 1;   /* ~40 ms: alguns ciclos de 50/60 Hz */
-  $("#scWin").value = DECIMS.includes(+curWin) ? curWin : def;
+  $("#scWin").value = wins.includes(+curWin) ? curWin : def;
   const opt = $("#scTrig").selectedOptions[0];
   const curTrig = !opt ? "" : opt.value === "-1" ? "-1" : String(names.indexOf(opt.textContent));
   $("#scTrig").innerHTML = `<option value="-1">Livre (sem gatilho)</option>` +
@@ -351,11 +360,14 @@ async function armScope() {
   if (L.levelAuto && +$("#scTrig").value >= 0) levelToMiddle(+$("#scTrig").value);
   const info = L.st.info, trig = +$("#scTrig").value, level = parseNum($("#scLevel").value);
   if (trig >= 0 && !isFinite(level)) { badNum($("#scLevel").value); stopScope(); return; }
+  const win = +$("#scWin").value, fine = win < 1;
+  L.fineSeen = L.st.fine_refused;
   const r = await api("scope_arm", {
-    decim: +$("#scWin").value, trig_ch: trig, level: isFinite(level) ? level : 0,
+    decim: fine ? 1 : win, fine, trig_ch: trig, level: isFinite(level) ? level : 0,
     edge: $("#scEdge").value, pre: trig >= 0 ? Math.round(info.n * 0.2) : 0,
   });
   if (r.error) { toast(r.error.message); L.running = false; return; }
+  L.trigText = trig >= 0 ? `${chNames()[trig]}, ${$("#scEdge").value === "subida" ? "subindo" : "descendo"} por ${numText(level)}` : "";
   L.armedAt = Date.now();
   L.forced = false;
   L.st.armed = true;
@@ -392,8 +404,10 @@ async function fetchScope() {
   }
   L.scope = d;
   L.scopeAt = Date.now();
+  L.scopeTrig = L.trigText || "";
   L.scopeForced = L.forced && d.pre > 0;        /* t = 0 nao e um cruzamento do gatilho */
   drawScope();
+  await cmpRun();
   if (L.running && $("#scMode").value === "cont") await armScope();
   else L.running = false;
 }
@@ -431,7 +445,8 @@ function scopeGeom() {
   const pad = { l: 64, r: 14, t: 12, b: 30 };
   const vis = d ? d.data.map((a, k) => k).filter(k => !L.hidden[chNames()[k]]) : [];
   let lo = Infinity, hi = -Infinity;
-  for (const k of vis) for (const v of d.data[k]) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const see = v => { if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+  for (const k of vis) { d.data[k].forEach(see); cmpRange(k, see); }
   if (!isFinite(lo)) { lo = 0; hi = 1; }
   if (hi - lo < 1e-9) { lo -= 0.5; hi += 0.5; }
   const m = (hi - lo) * 0.08; lo -= m; hi += m;
@@ -443,7 +458,7 @@ function scopeGeom() {
 
 function drawScope() {
   const g = scopeGeom(), d = L.scope, cv = g.cv;
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = L.dpr || window.devicePixelRatio || 1;
   cv.width = g.W * dpr; cv.height = g.H * dpr;
   const c = cv.getContext("2d");
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -489,6 +504,7 @@ function drawScope() {
   /* sinais */
   c.save();
   c.beginPath(); c.rect(g.pad.l, g.pad.t, g.W - g.pad.l - g.pad.r, g.H - g.pad.t - g.pad.b); c.clip();
+  cmpDraw(c, g);                                /* a curva do PLECS, por baixo */
   c.lineWidth = 2; c.lineJoin = "round";
   for (const k of g.vis) {
     c.strokeStyle = SERIES[k % 8];
@@ -516,7 +532,7 @@ function drawScope() {
     }
     const tip = $("#scTip");
     tip.innerHTML = `<div class="hint">t = ${fmtT((i - d.pre) * d.dt)}</div>` + g.vis.map(k =>
-      `<div class="r"><span class="sw" style="background:${SERIES[k % 8]}"></span><b>${esc(chNames()[k])}</b> ${fmtV(d.data[k][i])}</div>`).join("");
+      `<div class="r"><span class="sw" style="background:${SERIES[k % 8]}"></span><b>${esc(chNames()[k])}</b> ${fmtV(d.data[k][i])}${cmpTip(k, i)}</div>`).join("");
     tip.style.display = "block";
     const tw = tip.offsetWidth;
     tip.style.left = (x + 14 + tw > g.W ? x - 14 - tw : x + 14) + "px";
@@ -526,19 +542,15 @@ function drawScope() {
 
 const scopeTime = () => new Date(L.scope.at * 1000);
 
-function exportCsv() {
+function exportCsv(extra = [], file = "") {       /* extra: colunas a mais (curvas do PLECS) */
   const d = L.scope; if (!d) return;
   const names = d.names;                        /* os da hora da captura, nao os da placa agora */
-  let out = "t_s;" + names.join(";") + "\r\n";
+  let out = ["t_s", ...names, ...extra.map(e => e.name.replace(/[;"\r\n]/g, " "))].join(";") + "\r\n";
   for (let i = 0; i < d.n; i++)
-    out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => Number.isFinite(d.data[k][i]) ? d.data[k][i].toPrecision(7) : "")].join(";").replace(/\./g, ",") + "\r\n";
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([out], { type: "text/csv" }));
+    out += [((i - d.pre) * d.dt).toPrecision(7), ...names.map((n, k) => Number.isFinite(d.data[k][i]) ? d.data[k][i].toPrecision(7) : ""),
+      ...extra.map(e => Number.isFinite(e.data[i]) ? e.data[i].toPrecision(9) : "")].join(";").replace(/\./g, ",") + "\r\n";
   /* nome = hora (local) da captura: exportar duas vezes a mesma fica evidente */
-  const t = scopeTime(), p2 = n => String(n).padStart(2, "0");
-  a.download = `captura_${[t.getFullYear(), p2(t.getMonth() + 1), p2(t.getDate()), p2(t.getHours()), p2(t.getMinutes()), p2(t.getSeconds())].join("-")}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  saveBlob(new Blob([out], { type: "text/csv" }), file || `captura_${cmpStamp()}.csv`);
 }
 
 function bindLive() {
@@ -552,7 +564,8 @@ function bindLive() {
     L.running = true; await armScope(); renderLive();
   };
   $("#scForce").onclick = () => { L.forced = true; api("scope_force"); };
-  $("#scCsv").onclick = exportCsv;
+  $("#scCsv").onclick = () => exportCsv();
+  bindCmp();
   $("#paramTable").addEventListener("click", e => { if (e.target.classList.contains("pset")) applyParam(+e.target.dataset.i); });
   $("#paramTable").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.classList.contains("pin")) applyParam(+e.target.dataset.i); });
   $("#scLevel").addEventListener("input", () => { L.levelAuto = false; });
@@ -582,4 +595,5 @@ async function enterLive() {
   await refreshPorts();
   renderLive();
   drawScope();
+  await cmpProject();
 }

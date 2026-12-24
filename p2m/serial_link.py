@@ -63,6 +63,7 @@ class SerialLink:
         self.armed = False
         self.error = None
         self.legacy = False
+        self.fine_refused = 0           # capturas de todos os pontos que a placa recusou
         self.params = None        # [{name, value}] vindos de #PARAM
         self.asked_at = 0.0
         self.swd = None           # placa e ferramentas da conexao pelo ST-LINK
@@ -197,7 +198,8 @@ class SerialLink:
         data = [[vals[i * ch + k] for i in range(n)] for k in range(ch)]
         # os nomes vao junto com os dados: quem exporta nao depende do que a placa roda depois
         self.scope = dict(seq=self.scope_seq + 1, n=n, ch=ch, dt=dt, pre=pre, data=data,
-                          names=info["names"][:ch], model=info["model"], at=time.time())
+                          names=info["names"][:ch], model=info["model"], at=time.time(),
+                          params=[dict(p) for p in self.params or []], tele=dict(self.tele or {}))    # para o relatorio
         self.scope_seq += 1
         self.armed = False
 
@@ -225,7 +227,8 @@ class SerialLink:
             names = f[7].split(",") if f[7] else []
             try:
                 info = dict(model=f[1], board=f[2], ts=float(f[3]), n=int(f[4]),
-                            ch=int(f[5]), nu=int(f[6]), names=names)
+                            ch=int(f[5]), nu=int(f[6]), names=names,
+                            points=int(f[8]) if len(f) > 8 and f[8] else 0)   # pontos por periodo
             except ValueError:
                 return self._ask_info()
             if self.info is not None and info != self.info:      # gravaram outro programa
@@ -242,6 +245,8 @@ class SerialLink:
                            for k, n in enumerate(names)]
         elif f[0] == "#STOP":
             self.stop_reason = f[1] if len(f) > 1 else "?"
+        elif f[0] == "#FINE":            # captura de todos os pontos recusada: nao cabe no periodo
+            self.armed, self.fine_refused = False, self.fine_refused + 1
         elif f[0] == "#END":
             pass
         else:
@@ -258,7 +263,7 @@ class SerialLink:
         return dict(connected=alive, port=self.port, link_error=self.error, info=self.info,
                     tele=self.tele, silent=silent, stop_reason=self.stop_reason,
                     log=list(self.log)[-8:], scope_seq=self.scope_seq, armed=self.armed,
-                    legacy=self.legacy, params=self.params)
+                    legacy=self.legacy, params=self.params, fine_refused=self.fine_refused)
 
 
 # ============================================================== simulador
