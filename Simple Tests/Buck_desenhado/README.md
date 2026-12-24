@@ -24,6 +24,9 @@ a chave ficou ligada (0 a 1). Assim o duty não fica preso a degraus de 1/10.
 4. O que aparece: `PLANTA.vo` cai de 15 V para perto de 11 V quando a carga entra, passa um pouco de 16 V
    e volta a 15 V. `PLANTA.iL` sobe de 3 A para 4 A. As ondinhas são o chaveamento.
 5. **Multímetro** (V DC) entre **D9** e GND: `vo` dividido por 10. Com `Degrau` = 0: **1,5 V**.
+6. **Conferir com a simulação:** com a captura na tela, role até *Comparar com o PLECS* e clique em **Simular no PLECS
+   e comparar**. A diferença deve ficar abaixo de 0,0001 A e 0,0001 V (o PLECS precisa do XML-RPC ligado, veja o
+   README principal).
 
 ## Parâmetros (mudam ao vivo)
 | Nome | O que é |

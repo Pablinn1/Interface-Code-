@@ -31,6 +31,7 @@ from p2m import toolchain  # noqa: E402
 from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: E402
 from p2m.generator import (ConfigError, load_board, make_plan, project_path,  # noqa: E402
                            tunable_params)
+from p2m.plecs_cmp import compare, list_scopes, model_vars, read_file, run_plecs  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_model, list_coder, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -89,7 +90,7 @@ import sys, tkinter as tk
 from tkinter import filedialog
 r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
 kind, init, name = sys.argv[1], sys.argv[2], sys.argv[3]
-ft = {"plecs": [("Modelo do PLECS", "*.plecs")], "json": [("Projeto Coder Studio", "*.json")]}
+ft = {"curva": [("Curva do Scope", "*.csv *.trace")], "plecs": [("Modelo do PLECS", "*.plecs")], "json": [("Projeto Coder Studio", "*.json")]}
 if kind == "save":
     p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
                                      filetypes=ft["json"], initialdir=init or None,
@@ -196,6 +197,7 @@ class App:
     """Vida da janela. Ela mantem uma resposta aberta (/api/hold) enquanto existe: o navegador
     atrasa ou congela os cronometros de uma janela escondida, mas nao fecha essa conexao."""
     token = ""
+    ref = None                       # curva do PLECS para comparar com a captura
     last_ping = 0.0
     guard = False          # com janela propria: sem ela, para de segurar a placa e encerra
     holds = 0
@@ -469,6 +471,51 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_scope_data(self, req):
         return LINK.scope or dict(seq=0)
+
+    # -- comparacao com o PLECS
+    def api_plecs_info(self, req):
+        """Modelos do PLECS de onde sairam os blocos do projeto, com os Scopes de cada um."""
+        pdir, out = project_dir(req), {}
+        for b in req["project"].get("blocos", []):
+            if b.get("modelo"):
+                p = project_path(pdir, b["modelo"])
+            else:                                    # <modelo>_codegen fica ao lado do modelo
+                f = project_path(pdir, b.get("pasta", ""))
+                p = f.with_name(f.name.removesuffix("_codegen") + ".plecs")
+            if p.is_file() and p not in out:
+                out[p] = dict(path=str(p), name=p.stem, scopes=list_scopes(p))
+        return dict(models=list(out.values()))
+
+    def _set_ref(self, ref):
+        App.ref = ref
+        return dict(source=ref.source, curves=ref.names)
+
+    def api_plecs_run(self, req):
+        """Simula no PLECS com os parametros da placa (os dos C-Scripts) e guarda a curva do Scope."""
+        variables, notes = {}, []
+        st = LINK.status()
+        if req.get("live") and st.get("params"):
+            plan = make_plan(req["project"], project_dir(req))
+            if st["info"] and st["info"]["model"] != plan.label and st["port"] != SIM_PORT:
+                notes.append("A placa roda outro projeto: simulei com os valores do modelo.")
+            else:
+                mine = {q["name"] for q in tunable_params(plan) if q["kind"] == "cscript"}
+                variables, notes = model_vars(req["model"], {q["name"]: q["value"] for q in st["params"]
+                                                             if q["name"] in mine})
+        ref = run_plecs(req["model"], req["scope"], variables)
+        ref.notes += notes
+        return self._set_ref(ref)
+
+    def api_plecs_file(self, req):
+        return self._set_ref(read_file(req["path"]))
+
+    def api_compare(self, req):
+        cap, st = LINK.scope, LINK.status()
+        if not App.ref:
+            raise ConfigError("Busque primeiro a curva do PLECS.")
+        if not cap or cap["seq"] != req["seq"] or not st["info"]:
+            raise ConfigError("Esta captura já não vale mais. Faça outra.")
+        return compare(cap, App.ref, st["info"]["ts"], req.get("pairs"), req.get("shift"))
 
 
 # ------------------------------------------------------------------ janela

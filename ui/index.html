@@ -157,6 +157,19 @@
           <div class="scope-box"><canvas id="scope"></canvas><div id="scTip" class="tip"></div></div>
         </div>
         <table class="sum stats" id="scStats"></table>
+        <div id="cmpBox">
+          <h2>Comparar com o PLECS <small>a curva da simulação por cima da captura da placa</small></h2>
+          <div class="row">
+            <label class="field"><span>Modelo</span><select id="cmpModel"></select></label>
+            <label class="field"><span>Scope do modelo</span><select id="cmpScope"></select></label>
+            <button class="primary" id="cmpRun">Simular no PLECS e comparar</button>
+            <button id="cmpFile" title="Curva exportada de um Scope do PLECS, ou uma captura salva por este painel">Abrir curva (CSV ou .trace)…</button>
+            <span class="pill" id="cmpState"></span>
+          </div>
+          <label class="check"><input type="checkbox" id="cmpLive" checked> Simular com os valores de parâmetros que estão na placa agora</label>
+          <div id="cmpMsg"></div>
+          <div id="cmpOut"></div>
+        </div>
         <div id="paramBox">
           <h2>Parâmetros <small>mude com a placa rodando; voltam ao valor gravado quando a placa reinicia</small></h2>
           <table class="sum" id="paramTable"></table>
@@ -170,6 +183,7 @@
 <div id="toast"></div>
 <script src="wiring.js"></script>
 <script src="live.js"></script>
+<script src="compare.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

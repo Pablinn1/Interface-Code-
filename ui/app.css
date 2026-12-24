@@ -184,6 +184,8 @@ button.danger:hover:not(:disabled) { background: #a51f1f; }
 .tip .r { display: flex; gap: 6px; align-items: center; }
 .tip b { font-family: Consolas, monospace; }
 table.stats { margin-top: 10px; }
+table.cmp select { max-width: 340px; }
+.cmpfoot { align-items: center; margin-top: 10px; }
 table.stats th { text-align: right; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line); }
 table.stats td { text-align: right; font-variant-numeric: tabular-nums; }
 table.stats th:first-child, table.stats td:first-child { text-align: left; }

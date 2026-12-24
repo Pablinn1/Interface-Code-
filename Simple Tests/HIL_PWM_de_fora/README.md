@@ -19,6 +19,8 @@ Para testar com uma placa só, o controlador roda nela também: o duty sai em PW
 6. **Tire o fio com a placa armada:** `PLANTA.d` cai para 0, porque o pino solto lê 0 %. A tensão balança em torno
    de 0 por uns 10 ms e some. Ela chega a ficar negativa porque o modelo médio não tem diodo; num buck com diodo isso
    não acontece. **Recoloque o fio:** a tensão volta sozinha, passa de 12 V (13,6 V no teste) e assenta em uns 7 ms.
+7. **Conferir com a simulação:** com o fio no lugar e uma captura nova na tela, role até *Comparar com o PLECS* e
+   clique em **Simular no PLECS e comparar** (o PLECS precisa do XML-RPC ligado, veja o README principal).
 
 ## Parâmetros (mudam ao vivo)
 | Nome | O que é |

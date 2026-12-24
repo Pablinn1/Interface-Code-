@@ -141,6 +141,35 @@ Pode minimizar ou cobrir a janela à vontade: o programa continua segurando a pl
 ela existir. Ao fechá-la, a placa armada pelo painel desarma em uns 5 s e o programa encerra
 em uns 25 s. Se o programa cair, uma faixa vermelha avisa na tela.
 
+### Comparar a placa com o PLECS
+
+No painel, abaixo do osciloscópio, a seção **Comparar com o PLECS** desenha a curva da simulação por cima da
+captura e mostra a maior diferença de cada sinal.
+
+1. No modelo do PLECS, ligue num **Scope** os sinais que quer comparar. Para isto funcionar sozinho, ligue
+   uma vez no PLECS: *File → PLECS Preferences → XML-RPC interface*, porta 1080.
+2. Com a placa armada, faça uma captura no osciloscópio. Um gatilho num degrau ajuda a achar o instante.
+3. Escolha o modelo e o Scope e clique em **Simular no PLECS e comparar**. A linha fina é a placa; a faixa
+   clara da mesma cor é o PLECS.
+4. Confira a coluna *Curva do PLECS*: o programa liga os sinais pelo nome do bloco (a 3ª saída de `CTRL` é
+   `CTRL:3` no PLECS e `CTRL.y2` na placa) e, no circuito desenhado, pela semelhança. Dá para trocar.
+5. **Salvar figura** gera a imagem com a legenda e as diferenças; **Salvar dados** gera o CSV com as duas curvas.
+
+Com *Simular com os valores que estão na placa agora* marcado, um `Kp` mudado no painel vale também na
+simulação (só parâmetros de C-Script que sejam variáveis da *Initialization*). O modelo aberto no PLECS é usado
+como está na tela, mesmo sem salvar, e não é alterado.
+
+Sem o XML-RPC, exporte o Scope para CSV no PLECS e use **Abrir curva**. Serve também uma captura salva pelo
+painel, para comparar a placa com ela mesma em outro dia.
+
+**O que a comparação não vê:** o instante zero da placa não tem relação com o da simulação, então o programa
+desliza a captura, de período em período, até onde a diferença é menor. Um atraso igual em todos os sinais
+não aparece; um sinal atrasado em relação aos outros, sim. Os botões *1 período* mostram quanto a diferença
+cresce fora do lugar.
+
+Conferido com capturas da Nucleo: buck chaveado em C-Script 0,00003 V, dentro do período (10 pontos)
+0,0000028 V, e os 2,85 V do modelo com integradores contínuos.
+
 ## Placas
 
 | Placa | Núcleo | Gravação | Painel ao vivo |
@@ -569,6 +598,7 @@ p2m/service.py            funcoes comuns a interface e linha de comando
 p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
+p2m/plecs_cmp.py          compara a captura da placa com a curva do PLECS (XML-RPC, .trace ou CSV)
 p2m/coder_fast.py         enxuga o código dos circuitos
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
@@ -587,6 +617,7 @@ cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
+docs/teste_comparar.py    testa a comparação com o PLECS
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
 docs/teste_pwmin.py       testa no PC a medida do PWM de fora (requer gcc, clang ou MATLAB)
 docs/teste_pwmvar.py      testa no PC a troca de frequência, duty e fase (requer gcc, clang ou MATLAB)
