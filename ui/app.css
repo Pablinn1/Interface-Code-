@@ -55,7 +55,7 @@ input.bad, select.bad { border-color: var(--err); background: var(--err-soft); }
 .foot-board a:hover { color: var(--accent); }
 .steps-credit { color: var(--muted); font-size: 12px; padding: 8px 8px 0; border-top: 1px solid var(--line); }
 
-main { flex: 1; overflow: auto; padding: 26px 34px 60px; }
+main { flex: 1; min-width: 0; overflow: auto; padding: 26px 34px 60px; }
 .page { display: none; max-width: 1100px; }
 .page.active { display: block; }
 .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
@@ -207,3 +207,31 @@ table.stats th:first-child, table.stats td:first-child { text-align: left; }
 .pick:first-child { border-top: 0; }
 tr.grp td { background: #f8f9fb; font-weight: 600; font-size: 12.5px; color: var(--muted); padding: 6px 10px; }
 table.io select.src { width: 260px; }
+
+/* ---- novo projeto e guia */
+.guide-top { display: flex; justify-content: space-between; align-items: center; font-size: 16px; }
+.guide-top button { border: 0; background: none; font-size: 20px; line-height: 1; padding: 2px 8px; }
+#guide { width: 400px; flex: none; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 18px 40px; }
+.guide-note { background: var(--accent-soft); color: #0d3f78; border-radius: 6px; padding: 9px 11px; margin: 10px 0 14px; font-size: 13px; }
+.guide-note .row { margin-top: 8px; }
+.guide-note button { padding: 4px 10px; color: var(--ink); }
+#newDlg { border: 1px solid var(--line); border-radius: 10px; padding: 18px 22px 22px; width: min(900px, 92vw); max-height: 88vh; color: var(--ink); }
+#newDlg::backdrop { background: rgba(20, 30, 45, .45); }
+#newList { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; margin-top: 12px; }
+.ex { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; }
+.ex h3 { margin: 0 0 6px; font-size: 15px; }
+.ex p { margin: 0 0 8px; }
+.ex .row { margin-top: auto; }
+.md { font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.md h2 { font-size: 17px; margin: 4px 0 8px; }
+.md h3 { font-size: 15px; margin: 20px 0 6px; }
+.md h4 { font-size: 13.5px; margin: 16px 0 4px; }
+.md ol, .md ul { padding-left: 20px; margin: 6px 0; }
+.md li { margin: 5px 0; }
+.md li > p { margin: 0; }
+.md table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 12.5px; overflow-wrap: normal; }
+main code { overflow-wrap: anywhere; }
+.md th, .md td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+.md blockquote { margin: 10px 0; padding: 6px 12px; background: var(--warn-soft); border-radius: 6px; }
+.md pre { background: #eef1f5; padding: 8px 10px; border-radius: 6px; overflow: auto; font-size: 12px; }
+@media (max-width: 1000px) { #guide { position: fixed; right: 0; top: 47px; bottom: 0; z-index: 20; box-shadow: -4px 0 14px rgba(0,0,0,.12); } }

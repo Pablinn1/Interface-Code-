@@ -1,0 +1,7 @@
+{
+  "ordem": 4,
+  "titulo": "Buck que recebe o PWM por um fio",
+  "projeto": "HIL_PWM_de_fora.json",
+  "resumo": "A placa imita um buck de 24 V e mede o PWM que chega num pino, como viria de outro controlador.",
+  "precisa": "um fio do D7 ao A0, ligado com a placa fora do USB"
+}

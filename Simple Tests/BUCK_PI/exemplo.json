@@ -1,0 +1,7 @@
+{
+  "ordem": 2,
+  "titulo": "Buck com controle PI",
+  "projeto": "Bancada3_PI_Buck.json",
+  "resumo": "Um PI em C-Script controla um buck de 12 para 5 V que a própria placa imita. É o ponto de partida para controle e HIL.",
+  "precisa": "só a placa; multímetro, se quiser medir"
+}

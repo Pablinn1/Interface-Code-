@@ -34,7 +34,8 @@ Mudou a planta? Gere o código de novo: subsistema **PLANTA** → *Coder options
 Target **Generic** → **Build**. A pasta `Bancada3_PI_Buck_codegen` é atualizada.
 
 ## Na placa (Nucleo-F401RE)
-1. No Coder Studio, abra o `.json`, clique em **Gravar** e depois em **Armar**.
+1. No Coder Studio: **Novo…** → *Buck com controle PI* (já está aberto, se você lê isto dentro do programa).
+   Passo 3 → **Compilar e gravar na placa** → **Abrir o painel ao vivo** → **Conectar** → **Armar**.
 2. **Multímetro:** coloque `modo` = 0 e meça o **D7** em V DC (ponta preta no GND).
    - `Vref` 5 → D7 ≈ **2,5 V**
    - `Vref` 3,3 → D7 ≈ **1,65 V**
@@ -42,5 +43,7 @@ Target **Generic** → **Build**. A pasta `Bancada3_PI_Buck_codegen` é atualiza
    borda de descida, nível 0,5, janela de cerca de 100 ms. Aparecem os quatro degraus.
 4. **Anti-windup**, `modo` = 2: compare `aw` = 1 com `aw` = 0. Sem anti-windup, a volta
    para 5 V atrasa, porque o integrador acumulou erro durante a saturação.
+5. **Conferir com a simulação:** com `modo` = 1 e a captura do item 3 na tela, role até *Comparar com o PLECS* e
+   clique em **Simular no PLECS e comparar** (só no Lab; veja o README principal).
 
 O D7 vai de 0 a 3,3 V, que equivale a 0 a 6,6 V no buck. Acima disso ele fica parado em 3,3 V.

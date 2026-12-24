@@ -1,0 +1,7 @@
+{
+  "ordem": 3,
+  "titulo": "Buck chaveado, desenhado com componentes",
+  "projeto": "Buck_desenhado.json",
+  "resumo": "Buck de 30 para 15 V com chave e diodo desenhados no PLECS. O osciloscópio mostra a ondulação, com 10 pontos por período.",
+  "precisa": "só a placa"
+}

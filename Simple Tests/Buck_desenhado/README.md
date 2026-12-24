@@ -15,7 +15,8 @@ fatia; o controle, uma vez por período. O bloco **PWM em fatias** diz ao circui
 a chave ficou ligada (0 a 1). Assim o duty não fica preso a degraus de 1/10.
 
 ## Rodar na placa
-1. No Coder Studio Lab: **Abrir projeto…** → `Buck_desenhado.json`.
+1. No Coder Studio Lab: **Novo…** → *Buck chaveado, desenhado com componentes*. Se você está lendo isto dentro do
+   programa, ele já está aberto.
 2. Passo 3 → **Compilar e gravar na placa** → **Abrir o painel ao vivo** → **Conectar** → **Armar**.
 3. No osciloscópio do painel escolha:
    - *Janela de tempo*: a primeira, **dentro do período** (amostra a cada 4 µs);

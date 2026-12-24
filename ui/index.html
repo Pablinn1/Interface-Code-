@@ -17,7 +17,8 @@
   </div>
   <div class="proj-name" id="projName">Projeto novo</div>
   <div class="top-actions">
-    <button class="ghost" id="btnNew">Novo</button>
+    <button class="ghost" id="btnGuide" style="display:none" aria-controls="guide" title="O README da pasta do projeto">Guia</button>
+    <button class="ghost" id="btnNew">Novo…</button>
     <button class="ghost" id="btnOpen">Abrir projeto…</button>
     <button class="ghost" id="btnSave">Salvar</button>
     <button class="ghost" id="btnSaveAs">Salvar como…</button>
@@ -179,11 +180,24 @@
       </div>
     </section>
   </main>
+
+  <aside id="guide" style="display:none" aria-label="Guia do projeto">
+    <div class="guide-top"><b>Guia</b><button id="guideClose" title="Fechar o guia" aria-label="Fechar o guia">×</button></div>
+    <div id="guideNote" class="guide-note"></div>
+    <div id="guideText" class="md"></div>
+  </aside>
 </div>
+
+<dialog id="newDlg" aria-label="Novo projeto">
+  <div class="guide-top"><b>Novo projeto</b><button id="newClose" aria-label="Fechar">×</button></div>
+  <p class="hint">Os exemplos já vêm ligados e foram testados na Nucleo-F401RE. O programa abre uma cópia sua, com um guia ao lado.</p>
+  <div id="newList"></div>
+</dialog>
 
 <div id="toast"></div>
 <script src="wiring.js"></script>
 <script src="sync.js"></script>
+<script src="examples.js"></script>
 <script src="live.js"></script>
 <script src="compare.js"></script>
 <script src="app.js"></script>

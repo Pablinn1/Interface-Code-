@@ -32,6 +32,7 @@ from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: 
 from p2m.generator import (ConfigError, load_board, make_plan, pick_cscript, project_path,  # noqa: E402
                            tunable_params)
 from p2m.coder_reader import find_codegen_folder, read_coder_folder  # noqa: E402
+from p2m.examples import copy_example, list_examples, read_guide  # noqa: E402
 from p2m.plecs_cmp import compare, list_scopes, model_vars, read_file, run_plecs  # noqa: E402
 from p2m.plecs_sync import Seen, build, code_state, unsaved  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
@@ -52,6 +53,7 @@ def _finite(o):
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
 WORKSPACE = Path.home() / "Documents" / "plecs2mcu Lab"         # separado do Coder Studio oficial
+EXAMPLES = ROOT / "Simple Tests"
 SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface_lab.json"
 SEEN_FILE = SETTINGS_FILE.with_name("codigo_visto_lab.json")       # codigo do Coder que ja foi visto em dia
 
@@ -479,6 +481,35 @@ class Handler(BaseHTTPRequestHandler):
     def api_scope_data(self, req):
         return LINK.scope or dict(seq=0)
 
+    # -- exemplos e guia
+    def api_examples(self, req):
+        return dict(examples=list_examples(EXAMPLES, WORKSPACE))
+
+    def api_example_copy(self, req):
+        return dict(path=str(copy_example(EXAMPLES, req["id"], WORKSPACE)))
+
+    def api_guide(self, req):
+        return read_guide(Path(req["path"]))
+
+    def api_project_folder(self, req):
+        p = Path(req["path"]).parent
+        if not p.is_dir():
+            raise ConfigError("A pasta do projeto nao existe mais.")
+        os.startfile(p)  # noqa: S606 - abre no Explorer, pedido pelo usuario
+        return dict(ok=True)
+
+    def api_open_model(self, req):
+        """Abre no PLECS um modelo do projeto (sem `path`: o primeiro)."""
+        ms = self._models(req)
+        want = [p for p in ms if not req.get("path") or p == Path(req["path"])]
+        if not want:
+            raise ConfigError("Nao achei o modelo do PLECS deste projeto.")
+        try:
+            os.startfile(want[0])  # noqa: S606 - um .plecs do projeto, pedido pelo usuario
+        except OSError as e:
+            raise ConfigError(f"O Windows nao conseguiu abrir {want[0].name}. O PLECS esta instalado?\n\nDetalhes tecnicos:\n{e}")
+        return dict(ok=True)
+
     # -- em dia com o PLECS
     def _coder(self, pdir, b):
         return read_coder_folder(find_codegen_folder(project_path(pdir, b["pasta"])), b.get("subsistema"), b.get("nome"))
@@ -510,9 +541,9 @@ class Handler(BaseHTTPRequestHandler):
         return dict(done=done)
 
     # -- comparacao com o PLECS
-    def api_plecs_info(self, req):
-        """Modelos do PLECS de onde sairam os blocos do projeto, com os Scopes de cada um."""
-        pdir, out = project_dir(req), {}
+    def _models(self, req) -> list:
+        """Modelos do PLECS de onde sairam os blocos do projeto."""
+        pdir, out = project_dir(req), []
         for b in req["project"].get("blocos", []):
             if b.get("modelo"):
                 p = project_path(pdir, b["modelo"])
@@ -520,8 +551,12 @@ class Handler(BaseHTTPRequestHandler):
                 f = project_path(pdir, b.get("pasta", ""))
                 p = f.with_name(f.name.removesuffix("_codegen") + ".plecs")
             if p.is_file() and p not in out:
-                out[p] = dict(path=str(p), name=p.stem, scopes=list_scopes(p))
-        return dict(models=list(out.values()))
+                out.append(p)
+        return out
+
+    def api_plecs_info(self, req):
+        """Os modelos do projeto, com os Scopes de cada um."""
+        return dict(models=[dict(path=str(p), name=p.stem, scopes=list_scopes(p)) for p in self._models(req)])
 
     def _set_ref(self, ref):
         App.ref = ref

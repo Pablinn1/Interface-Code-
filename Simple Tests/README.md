@@ -11,9 +11,16 @@ Exemplos simples de código do PLECS para rodar na **Nucleo-F401RE** com o
 | [HIL_PWM_de_fora](HIL_PWM_de_fora/) | a placa imita um buck e recebe o PWM por um fio, como de outro controlador (só no Lab) |
 
 ## Como usar
+No Coder Studio Lab, clique em **Novo…** e escolha o exemplo. O programa abre uma cópia sua, já ligada, com o guia
+ao lado. O original fica como está.
+
+Para fazer à mão:
 1. Abra o `.plecs` no PLECS 5 e simule, para ver o resultado esperado.
 2. Abra o `.json` no Coder Studio, clique em **Gravar** e depois em **Armar**.
 3. Siga o teste do README do exemplo.
+
+**Exemplo novo:** crie uma pasta aqui com o projeto, o modelo, um `README.md` e um `exemplo.json` (`titulo`, `resumo`,
+`precisa`, `projeto`, `ordem`). Ele entra na lista sozinho. `python docs/teste_exemplos.py` confere se está tudo certo.
 
 Os caminhos dentro dos `.json` são relativos: a pasta funciona em qualquer computador.
 

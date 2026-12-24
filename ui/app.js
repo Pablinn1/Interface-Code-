@@ -222,7 +222,7 @@ function renderBlocks() {
     ].join("");
     return `<div class="card${i === S.sel ? " sel" : ""}" data-blk="${i}"><button class="rm" data-rm="${i}" title="Remover bloco">×</button>` +
       `<h3>${esc(b.name)}</h3><div class="path">${esc(b.label || "")}</div><div class="chips">${chips}</div></div>`;
-  }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo.</div>`;
+  }).join("") || `<div class="empty" style="grid-column:1/-1">Nenhum bloco ainda. Adicione um C-Script ou o código do PLECS Coder abaixo, ou <button class="link" id="linkExamples">comece de um exemplo pronto</button>.</div>`;
   renderBlockDetail();
   renderPick();
   renderCoderPick();
@@ -309,6 +309,7 @@ async function openProject(path) {
   const p = r.project;
   resetAll();
   S.projectPath = r.path;
+  loadGuide();
   await setBoard(p.placa || "nucleo_f401re");
   const blocks = await describeBlocks(p.blocos || []);
   if (!blocks) return;
@@ -337,7 +338,7 @@ async function saveProject(as) {
   }
   const r = await api("save_project", { path, project: buildProject() });
   if (r.error) { toast(r.error.message); return false; }
-  S.projectPath = r.path; S.dirty = false; updateSteps();
+  S.projectPath = r.path; loadGuide(); S.dirty = false; updateSteps();
   toast("Projeto salvo");
   scheduleValidate();
   return true;
@@ -499,10 +500,7 @@ function bind() {
     if (e.target.id === "btnLive") go(4);
     if (e.target.id === "btnFolder") api("open_folder", { path: e.target.dataset.path }).then(r => r.error && toast(r.error.message));
   });
-  $("#btnNew").onclick = () => {
-    if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
-    resetAll(); renderBlocks(); renderWiring(); renderValidation(); go(1);
-  };
+  bindExamples();
   $("#btnOpen").onclick = async () => {
     if (S.dirty && !confirm("Descartar as alterações não salvas?")) return;
     const r = await api("browse", { kind: "json", initial: S.projectPath || "" });

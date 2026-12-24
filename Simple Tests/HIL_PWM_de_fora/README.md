@@ -10,7 +10,8 @@ Para testar com uma placa só, o controlador roda nela também: o duty sai em PW
 
 ## Rodar na placa
 1. **Com a placa desligada do USB, ligue um fio do D7 ao A0.** Mais nada.
-2. No Coder Studio Lab: **Abrir projeto…** → `HIL_PWM_de_fora.json`.
+2. No Coder Studio Lab: **Novo…** → *Buck que recebe o PWM por um fio*. Se você está lendo isto dentro do programa,
+   ele já está aberto.
 3. Passo 3 → **Compilar e gravar na placa** → **Abrir o painel ao vivo** → **Conectar** → **Armar**.
 4. No osciloscópio do painel: *Gatilho* `CTRL.y1.0`, *Nível* 11,9, *Borda* descida, **Iniciar**.
 5. O que aparece: `PLANTA.vo` desce de 12 V para 8 V em rampa e volta, a cada 20 ms. `PLANTA.d` (o duty medido

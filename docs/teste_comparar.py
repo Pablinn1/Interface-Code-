@@ -115,6 +115,19 @@ for a in cap["data"]:
 r = compare(cap, ref, TS)
 check("partida", good(r, -60) and r["rows"][1]["used"] == 240 and abs(r["offset"]) < 1e-12)
 
+# captura mais longa que a simulação: o trecho certo é o que já está em regime, porque o 1º ciclo parte do zero
+from p2m.plecs_cmp import Ref  # noqa: E402
+P = 250                                                   # períodos por ciclo; a simulação tem 3 ciclos
+sq = lambda k: 5.0 if k % P < P // 2 else 3.3
+one = [sq(k) * (1 - math.exp(-k / 25)) if k < P // 2 else sq(k) + (5 - 3.3) * math.exp(-(k - P // 2) / 25) for k in range(P)]
+reg = [5.0 - (5 - 3.3) * math.exp(-k / 25) if k < P // 2 else one[k] for k in range(P)]
+long = Ref(["ref", "vo"], [k * TS for k in range(3 * P)], [[sq(k) for k in range(3 * P)], one + reg + reg], sigs=["ref", "vo"])
+cap = dict(seq=1, n=200, ch=2, dt=4 * TS, pre=40, data=[[f32(sq(i * 4 - 160 + 3 + P)) for i in range(200)],
+                                                        [f32(reg[(i * 4 - 160 + 3) % P]) for i in range(200)]])
+r = compare(cap, long, TS)
+check("captura mais longa que a simulacao", abs(r["offset"] - (2 * P + 3) * TS) < 1e-9 and max(w["max"] for w in r["rows"]) < 1e-5
+      and any("caem fora" in x for x in r["notes"]))
+
 r = compare(board(100), ref, TS, shift=101)
 check("instante escolhido a mao", r["shift"] == 101 and r["rows"][1]["max"] > 1e-3 and not r["auto"])
 r = compare(board(100), ref, TS, {0: None, 1: 0})

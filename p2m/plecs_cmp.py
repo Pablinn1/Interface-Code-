@@ -399,7 +399,7 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
 
     # a 1ª amostra pode cair antes do começo da simulação (até o gatilho: a placa ainda não estava armada)
     lo, hi = k0 - pre * d, k0 + size - 1 - (n - 1) * d
-    if hi < lo:                                          # simulação mais curta que a captura
+    if size - 1 < (n - 1) * d:                           # simulação mais curta que a captura: basta metade
         hi = k0 + size - 1 - (n - 1) // 2 * d
         if hi < lo:
             raise ConfigError(f"A simulação dura {_ms(ref.t[-1] - ref.t[0])} e a captura, {_ms((n - 1) * dt)}. "

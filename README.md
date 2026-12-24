@@ -28,8 +28,12 @@ vindos do código.
 Ao carregar um bloco Coder, a interface avisa se alguma entrada de bloco ficou
 sem fio no modelo do PLECS (o Coder usa 0 no lugar dela, e a saída fica parada).
 
-**Exemplos prontos:** pasta [Simple Tests](Simple%20Tests/). Cada exemplo tem modelo, projeto
-e um README curto com o teste na placa.
+**Exemplos prontos:** botão **Novo…**. O programa abre uma cópia sua do exemplo, já ligada, em
+`Documentos\plecs2mcu Lab`, com o guia ao lado. Os originais ficam em [Simple Tests](Simple%20Tests/): cada um tem
+modelo, projeto e um README curto com o teste na placa.
+
+**Guia:** todo projeto com um `README.md` na mesma pasta ganha o botão **Guia** no alto da tela. Vale para os seus
+também: escreva o passo a passo do seu projeto e ele aparece ao lado.
 
 ## Interface
 
@@ -619,6 +623,7 @@ p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
 p2m/plecs_cmp.py          compara a captura da placa com a curva do PLECS (XML-RPC, .trace ou CSV)
+p2m/examples.py           lista de exemplos e a cópia de um deles para a pasta da pessoa
 p2m/plecs_sync.py         avisa quando o código do Coder está velho e pede o Build ao PLECS
 p2m/coder_fast.py         enxuga o código dos circuitos
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
@@ -639,6 +644,7 @@ INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
 docs/teste_atualizar.py   testa o aviso de código velho
+docs/teste_exemplos.py    confere os exemplos do botão Novo
 docs/teste_comparar.py    testa a comparação com o PLECS
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
 docs/teste_pwmin.py       testa no PC a medida do PWM de fora (requer gcc, clang ou MATLAB)
