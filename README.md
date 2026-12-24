@@ -91,6 +91,23 @@ janela com três passos:
   contínuo, até 4,5 V de erro; discreto, menos de 0,0001 V. Circuito feito de componentes não usa essa
   regra (veja abaixo).
 
+#### Código em dia com o modelo
+
+O PLECS só refaz o código no *Build*. Se você mudar o circuito e esquecer, o programa avisa: o bloco ganha a
+etiqueta **código antigo?** e, ao gravar, ele pergunta antes. **Atualizar do PLECS** (passos 1 e 3) faz o *Build*
+e lê o código novo. Precisa do PLECS aberto com o XML-RPC ligado (*File → PLECS Preferences*, porta 1080).
+
+- O aviso olha o que decide aquele código: o desenho do subsistema, as variáveis da *Initialization* que ele usa e
+  os ajustes do Coder. Mudar o C-Script do controle ou arrastar um bloco não dispara nada.
+- O *Build* usa o modelo como está na tela do PLECS, mesmo sem salvar. Só roda com o target **Generic**: com o de uma
+  placa, o PLECS compilaria e gravaria por conta própria.
+- Se o modelo foi salvo logo depois do *Build* (até 30 s), aparece só uma observação: não dá para saber se algo mudou.
+- **C-Script:** a placa recebe o que está no arquivo. Com o PLECS aberto, o programa avisa se há mudanças não salvas e,
+  quando você salva, lê de novo sozinho.
+
+Medido na Nucleo, buck desenhado com o indutor trocado de 1 para 2 mH: com o código velho, 4 V de diferença para o
+PLECS; depois de atualizar, 0,00005 V.
+
 #### Planta feita de componentes (HIL)
 
 O circuito pode ser montado com componentes (fonte, R, L, C, medidores) em vez de funções de
@@ -602,6 +619,7 @@ p2m/plecs_reader.py       leitura do .plecs e extração dos C-Scripts
 p2m/coder_reader.py       leitura da pasta *_codegen do PLECS Coder (Generic)
 p2m/plecs_vars.py         variáveis do modelo (Initialization), sem executar nada
 p2m/plecs_cmp.py          compara a captura da placa com a curva do PLECS (XML-RPC, .trace ou CSV)
+p2m/plecs_sync.py         avisa quando o código do Coder está velho e pede o Build ao PLECS
 p2m/coder_fast.py         enxuga o código dos circuitos
 p2m/generator.py          blocos, ligações, ordem e validação (pinos, timers, período,
                           tempo morto, break)
@@ -620,6 +638,7 @@ cmsis/F4, cmsis/F1        cópia mínima do CMSIS (ST e Arm, Apache-2.0)
 INSTALACAO.md             como instalar em outro computador
 docs/currenttime_float32.py  reproduz os números de "CurrentTime na placa" (requer numpy)
 docs/teste_enxuga.py      prova que o código enxugado dá o mesmo resultado (requer gcc, clang ou MATLAB)
+docs/teste_atualizar.py   testa o aviso de código velho
 docs/teste_comparar.py    testa a comparação com o PLECS
 docs/teste_variaveis.py   testa a leitura das variáveis do modelo
 docs/teste_pwmin.py       testa no PC a medida do PWM de fora (requer gcc, clang ou MATLAB)

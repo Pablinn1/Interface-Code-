@@ -80,7 +80,7 @@ deste exemplo; troque pelos do seu modelo). Antes, gere o código do circuito no
 4. Simule. O modelo compara o seu desenho com o buck de MOSFET e diodo de cima (mude os dois).
 5. Menu *Coder* → *Coder options*, escolha **PLANTA** e clique em **Build** (o modelo já vem com Target
    **Generic**, float e passo `T/N`). Isso atualiza a pasta `Buck_desenhado_codegen`.
-   **Refaça o Build sempre que mudar o circuito, `T` ou `N`.**
+   **Refaça o Build sempre que mudar o circuito, `T` ou `N`**, ou clique em **Atualizar do PLECS** no Lab.
 6. No Lab, abra o `.json`, confira "Pontos por período" no passo 3 e grave. Se o projeto já estava aberto,
    clique em cada bloco no passo 1 e em **Ler de novo**. Se mudou o nome ou o número de portas, refaça as
    ligações no passo 2.

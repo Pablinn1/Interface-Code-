@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from p2m.generator import ConfigError, freq_text  # noqa: E402
 from p2m.service import fast_text, prepare  # noqa: E402
 from p2m.plecs_reader import find_cscripts  # noqa: E402
+from p2m.plecs_sync import Seen, code_state  # noqa: E402
 from p2m import toolchain  # noqa: E402
 
 
@@ -54,6 +55,11 @@ def cmd_projeto(path: Path, action: str):
     for bl in plan.blocks:
         kind = "C-Script" if bl.kind == "cscript" else "PLECS Coder"
         print(f"Bloco    : {bl.name}  ({kind}: {bl.label})")
+    seen = Seen(Path.home() / ".plecs2mcu" / "codigo_visto_lab.json")
+    for bl in plan.blocks:
+        st = code_state(bl.coder, seen) if bl.coder else dict(old=False)
+        if st["old"]:
+            print(f"ATENCAO  : o codigo de {bl.name} pode estar antigo ({st['why']}). Faca o Build no PLECS.")
     if len(plan.blocks) > 1:
         print("Ordem    : " + " -> ".join(plan.blocks[k].name for k in plan.order))
     print(f"Placa    : {b['name']} ({b['sysclk_mhz']} MHz)")

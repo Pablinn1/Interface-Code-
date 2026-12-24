@@ -78,6 +78,7 @@ function go(n) {
   $$(".page").forEach(p => p.classList.toggle("active", +p.dataset.page === n));
   updateSteps();
   if (n === 4) enterLive();
+  else syncCheck();
 }
 
 function updateSteps() {
@@ -128,6 +129,7 @@ async function addBlock(spec) {
   S.sel = S.blocks.length - 1; S.codeTab = null;
   syncCfg(); markDirty();
   renderBlocks(); renderWiring(); scheduleValidate();
+  syncCheck();
   return true;
 }
 
@@ -140,13 +142,15 @@ function removeBlock(i) {
   renderBlocks(); renderWiring(); scheduleValidate();
 }
 
-async function reloadBlock(i) {
+async function reloadBlock(i, quiet = false) {
   const old = S.blocks[i];
   const r = await describeBlocks([Object.assign({ nome: old.name, parametros: old.paramVals }, old.spec)]);
   if (!r) return;
   S.blocks[i] = Object.assign(r[0], { name: old.name });
   syncCfg(); renderBlocks(); renderWiring(); scheduleValidate();
+  if (quiet) { S.blocks[i].sync = old.sync; return; }
   toast(`Bloco ${old.name} lido de novo`);
+  syncCheck();
 }
 
 async function loadModel(path) {
@@ -213,6 +217,7 @@ function renderBlocks() {
       `<span class="chip in">${b.inputs.length} entrada${b.inputs.length === 1 ? "" : "s"}</span>`,
       `<span class="chip out">${b.outputs.length} saída${b.outputs.length === 1 ? "" : "s"}</span>`,
       b.ts ? `<span class="chip">${fmt(b.ts * 1e6)} µs · ${fmt(1 / b.ts / 1e3)} kHz</span>` : b.problems.length ? "" : `<span class="chip">período: o do passo 2</span>`,
+      syncChip(b),
       ...b.problems.map(p => `<span class="chip bad">${esc(p)}</span>`),
     ].join("");
     return `<div class="card${i === S.sel ? " sel" : ""}" data-blk="${i}"><button class="rm" data-rm="${i}" title="Remover bloco">×</button>` +
@@ -229,13 +234,14 @@ function renderBlockDetail() {
   if (!b) { box.innerHTML = ""; return; }
   let h = `<div class="panel"><div class="row">` +
     `<label class="field"><span>Nome do bloco</span><input id="blkName" value="${esc(b.name)}" spellcheck="false"></label>` +
-    `<button id="blkReload">Ler de novo</button>` +
+    `<button id="blkReload">Ler de novo</button>` + syncButton(b) +
     `<span class="hint" style="align-self:center">${b.kind === "coder"
-      ? "Depois de gerar o código de novo no PLECS, clique em “Ler de novo”."
-      : "Mudou o C-Script no PLECS? Salve o .plecs e clique em “Ler de novo”."}</span></div>`;
+      ? "Mudou o circuito? “Atualizar do PLECS” faz o Build e lê o código novo."
+      : "Mudou o C-Script no PLECS? Salve o modelo (Ctrl+S): o programa lê de novo sozinho."}</span></div>`;
   if (b.problems.length)
     h += msgBox("err", "<b>Este bloco ainda não pode ir para a placa:</b><ul>" + b.problems.map(p => `<li>${esc(p)}</li>`).join("") + "</ul>");
   if (b.warnings && b.warnings.length) h += msgBox("warn", b.warnings.map(esc).join("<br>"));
+  h += syncDetail(b);
   if (b.kind === "coder" && b.info)
     h += `<p class="hint">Pasta: <code>${esc(b.info.folder)}</code> · arquivos: ${esc(b.info.files.join(", "))} · ponto flutuante: ${esc(b.info.float_type)}</p>`;
   const secs = Object.keys(b.code || {});
@@ -370,6 +376,7 @@ function renderRunSummary() {
 }
 
 async function run(action) {
+  if (action === "gravar" && !(await syncBeforeFlash())) return;
   const r = await api("run", { action, project: buildProject(), project_path: S.projectPath });
   if (r.error) { $("#jobBox").innerHTML = msgBox("err", esc(r.error.message), r.error.details); return; }
   S.job = r; renderJob();
@@ -485,6 +492,7 @@ function bind() {
   $("#optStop").onchange = e => { S.opts.stop = e.target.checked; markDirty(); };
   $("#optArm").onchange = e => { S.opts.arm = e.target.checked; markDirty(); scheduleValidate(); };
   $("#optOut").onchange = e => { S.opts.out = e.target.value.trim(); markDirty(); scheduleValidate(); };
+  bindSync();
   $("#btnBuild").onclick = () => run("compilar");
   $("#btnFlash").onclick = () => run("gravar");
   $("#jobBox").addEventListener("click", e => {

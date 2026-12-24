@@ -39,7 +39,7 @@ HELP_RPC = ("Para o programa falar com o PLECS:\n"
             "1. Abra o PLECS.\n"
             "2. No menu File, abra PLECS Preferences.\n"
             "3. Ligue a opção XML-RPC interface e deixe a porta 1080.\n"
-            "Sem isso, exporte o Scope para CSV no PLECS e use “Abrir curva”.")
+            "Sem isso, faça o Build à mão no PLECS, ou exporte o Scope para CSV e use “Abrir curva”.")
 
 
 @dataclass
@@ -253,9 +253,11 @@ def model_vars(model: str | Path, params: dict) -> tuple[dict, list]:
 
 
 class _Transport(xmlrpc.client.Transport):
+    timeout = 1800
+
     def make_connection(self, host):
         if not self._connection or host != self._connection[0]:
-            self._connection = host, http.client.HTTPConnection(host, timeout=1800)
+            self._connection = host, http.client.HTTPConnection(host, timeout=self.timeout)
         return self._connection[1]
 
 
@@ -270,12 +272,24 @@ def plecs_online(port: int = PORT) -> bool:
         c.close()
 
 
+def plecs_server(port: int = PORT, timeout: float = 1800):
+    """Ligação com o PLECS aberto."""
+    if not plecs_online(port):
+        raise ConfigError("O PLECS não respondeu.\n" + HELP_RPC)
+    tr = _Transport()
+    tr.timeout = timeout
+    return xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/RPC2", transport=tr, allow_none=True)
+
+
+def rpc_text(e: xmlrpc.client.Fault) -> str:
+    """A mensagem do PLECS sem os prefixos do protocolo."""
+    return re.sub(r"^method execution error:\s*|^(Simulation|Code generation) error:\s*(Error:\s*)?", "", e.faultString)
+
+
 def run_plecs(model: str | Path, scope: str, variables: dict, port: int = PORT) -> Ref:
     """Simula no PLECS e devolve as curvas do Scope. Um modelo já aberto é usado como está na tela."""
     model = Path(model).resolve()
-    if not plecs_online(port):
-        raise ConfigError("O PLECS não respondeu.\n" + HELP_RPC)
-    srv = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/RPC2", transport=_Transport(), allow_none=True)
+    srv = plecs_server(port)
     try:
         srv.plecs.load(str(model).replace("\\", "/"))
         srv.plecs.simulate(model.stem, {"ModelVars": variables} if variables else {})
@@ -283,7 +297,7 @@ def run_plecs(model: str | Path, scope: str, variables: dict, port: int = PORT) 
             srv.plecs.scope(f"{model.stem}/{scope}", "SaveTraces", d.replace("\\", "/") + "/curva")
             data = (Path(d) / "curva.trace").read_bytes()
     except xmlrpc.client.Fault as e:
-        msg = re.sub(r"^method execution error:\s*|^Simulation error:\s*(Error:\s*)?", "", e.faultString)
+        msg = rpc_text(e)
         if "already loaded from different location" in msg:
             raise ConfigError(f"O PLECS está com outro modelo de mesmo nome aberto ({model.stem}), de outra pasta. "
                               "Feche-o no PLECS e tente de novo.")

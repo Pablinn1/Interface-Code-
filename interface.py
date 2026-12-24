@@ -29,9 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from p2m import toolchain  # noqa: E402
 from p2m.serial_link import SIM_PORT, SWD_PORT, SerialLink, list_ports  # noqa: E402
-from p2m.generator import (ConfigError, load_board, make_plan, project_path,  # noqa: E402
+from p2m.generator import (ConfigError, load_board, make_plan, pick_cscript, project_path,  # noqa: E402
                            tunable_params)
+from p2m.coder_reader import find_codegen_folder, read_coder_folder  # noqa: E402
 from p2m.plecs_cmp import compare, list_scopes, model_vars, read_file, run_plecs  # noqa: E402
+from p2m.plecs_sync import Seen, build, code_state, unsaved  # noqa: E402
 from p2m.service import (default_output, describe_block, describe_board,  # noqa: E402
                          describe_model, list_coder, normalize_project,
                          list_boards, plan_summary, prepare)
@@ -51,6 +53,7 @@ ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
 WORKSPACE = Path.home() / "Documents" / "plecs2mcu Lab"         # separado do Coder Studio oficial
 SETTINGS_FILE = Path.home() / ".plecs2mcu" / "interface_lab.json"
+SEEN_FILE = SETTINGS_FILE.with_name("codigo_visto_lab.json")       # codigo do Coder que ja foi visto em dia
 
 
 # --------------------------------------------------------------- utilidades
@@ -75,6 +78,10 @@ def split_error(e: Exception) -> dict:
         m, d = msg.split("\n\nDetalhes tecnicos:\n", 1)
         return dict(message=m, details=d)
     return dict(message=msg, details="")
+
+
+def stamp_of(files: list) -> str:
+    return "|".join(str(f.stat().st_mtime_ns) for f in files)
 
 
 def project_dir(req: dict) -> Path:
@@ -471,6 +478,36 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_scope_data(self, req):
         return LINK.scope or dict(seq=0)
+
+    # -- em dia com o PLECS
+    def _coder(self, pdir, b):
+        return read_coder_folder(find_codegen_folder(project_path(pdir, b["pasta"])), b.get("subsistema"), b.get("nome"))
+
+    def api_sync(self, req):
+        """Cada bloco esta em dia com o modelo? stamp muda quando os arquivos do bloco mudam."""
+        pdir, seen, out = project_dir(req), Seen(SEEN_FILE), []
+        for b in req["project"].get("blocos", []):
+            r = dict(name=b.get("nome"), old=False, soon=0, unsaved=False, why="", when="", stamp="")
+            out.append(r)
+            try:
+                if b.get("tipo") == "coder":
+                    m = self._coder(pdir, b)
+                    r.update(code_state(m, seen), stamp=stamp_of([*m.c_files, *m.h_files]))
+                else:
+                    p = project_path(pdir, b["modelo"])
+                    r["stamp"] = stamp_of([p])
+                    r["unsaved"] = unsaved(pick_cscript(p, b.get("cscript")), p)
+            except (ConfigError, OSError, KeyError, ValueError):
+                pass                                 # o passo 1 ja mostra o problema do bloco
+        return dict(blocks=out)
+
+    def api_plecs_build(self, req):
+        """Pede ao PLECS o codigo novo dos blocos `names`."""
+        pdir, seen, done = project_dir(req), Seen(SEEN_FILE), []
+        for b in req["project"].get("blocos", []):
+            if b.get("tipo") == "coder" and b.get("nome") in req["names"]:
+                done.append(dict(build(self._coder(pdir, b), seen), name=b.get("nome")))
+        return dict(done=done)
 
     # -- comparacao com o PLECS
     def api_plecs_info(self, req):

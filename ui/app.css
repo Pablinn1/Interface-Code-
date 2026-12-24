@@ -88,6 +88,7 @@ main { flex: 1; overflow: auto; padding: 26px 34px 60px; }
 .chip.in { background: #e0f4f5; color: var(--in); }
 .chip.out { background: #f3e5f7; color: var(--out); }
 .chip.bad { background: var(--err-soft); color: var(--err); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-top: 16px; }
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 0; }
