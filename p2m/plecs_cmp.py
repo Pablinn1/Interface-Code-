@@ -108,6 +108,24 @@ def _labels(plots: list) -> list:
     return out
 
 
+def _find_time(data: bytes, start: int, end: float) -> int:
+    """Onde começa o vetor do tempo: 1, máximo, mínimo, 0, tamanho e os valores, do mínimo ao máximo.
+
+    O máximo pode não ser igual ao fim da simulação: num sinal amostrado o último instante vem
+    arredondado (1,5999999999999999 no lugar de 1,6) ou é a última amostra antes do fim.
+    """
+    for k in range(start, min(start + 4096, len(data) - 44)):
+        if data[k:k + 4] != b"\0\0\0\1" or data[k + 20:k + 28] != bytes(8):
+            continue
+        hi, lo = struct.unpack_from(">dd", data, k + 4)
+        n = struct.unpack_from(">Q", data, k + 28)[0]
+        last = k + 36 + 8 * (n - 1)
+        if n and last + 8 <= len(data) and lo <= hi <= end + 1e-9 * abs(end) \
+                and struct.unpack_from(">d", data, k + 36)[0] == lo and struct.unpack_from(">d", data, last)[0] == hi:
+            return k
+    raise ValueError("não achei o tempo")
+
+
 def read_trace(data: bytes, source: str = "") -> Ref:
     """Lê o arquivo .trace que o Scope do PLECS salva. Com várias curvas guardadas, vale a última."""
     r = _Reader(data)
@@ -126,11 +144,7 @@ def read_trace(data: bytes, source: str = "") -> Ref:
             r.text()
             r.f64()                                      # início e fim da simulação
             end = r.f64()
-            # depois do fim vem um cabeçalho de tamanho variável; o vetor do tempo começa por 1 e o seu máximo
-            k = data.find(struct.pack(">Id", 1, end), r.p, r.p + 4096)
-            if k < 0:
-                raise ValueError("não achei o tempo")
-            r.p = k
+            r.p = _find_time(data, r.p, end)             # depois do fim vem um cabeçalho de tamanho variável
             t, v = r.vector(), []
             for _, sigs in plots:
                 if r.u32() != len(sigs):
@@ -423,9 +437,17 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
         return math.sqrt(tot / used) / st[c][1] * (len(idx) / used)
 
     def total(s, idx):
-        """Nota do instante s: cada sinal com a sua melhor curva (1 = não parece com nenhuma)."""
-        return sum(min(1.0, min(rms(c, g, s, idx) for g in opts[c]))
-                   for c in moving) / len(moving)
+        """Nota do instante s (0 = igual, 1 = nada parecido), com cada curva valendo para um sinal só.
+
+        Sem isso, num Scope com uma curva, vários sinais se apoiariam nela e um trecho parado ganharia do certo.
+        """
+        got, busy, score = set(), set(), 0.0
+        for e, c, g in sorted((min(1.0, rms(c, g, s, idx)), c, g) for c in moving for g in opts[c]):
+            if c not in got and (g not in busy or c in pairs):
+                got.add(c)
+                busy.add(g)
+                score += e
+        return score / len(got)
 
     every = range(n)
     notes = list(ref.notes)
@@ -439,7 +461,8 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
     else:
         few = sorted({round(k * (n - 1) / (COARSE - 1)) for k in range(COARSE)}) if n > COARSE else list(every)
         few = [few[(k * 29) % len(few)] for k in range(len(few))] if math.gcd(29, len(few)) == 1 else few
-        guide = sorted(moving, key=lambda c: -st[c][2] / st[c][1])[:3]     # os que mais ajudam a localizar
+        # os que mais ajudam a localizar; com poucas curvas, todos: os primeiros podem nem estar no Scope
+        guide = sorted(moving, key=lambda c: -st[c][2] / st[c][1])[:3 if len(grid) > 3 else None]
         cand = set()
         for c in guide:
             for g in opts[c]:
