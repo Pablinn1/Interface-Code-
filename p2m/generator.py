@@ -392,7 +392,7 @@ def make_plan(proj: dict, proj_dir: Path) -> Plan:
             warnings.append(f"{b.name}: nao consegui ler o Sample time ('{b.cs.params.get('Ts', '').strip()}'); "
                             f"vai rodar a {ts * 1e6:g} us, o periodo dos outros blocos. Se no PLECS for outro, "
                             f"digite o periodo da tarefa.")
-        if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-9 * ts:
+        if b.kind == "cscript" and b.ts and abs(b.ts - ts) > 1e-6 * ts:     # o Coder escreve o periodo em float
             warnings.append(f"{b.name}: Sample time do bloco e {b.ts * 1e6:g} us, mas vai rodar a "
                             f"{ts * 1e6:g} us (SampleTimePeriod se ajusta).")
         if b.kind == "cscript" and _uses_current_time(b.cs):

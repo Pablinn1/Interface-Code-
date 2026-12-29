@@ -120,7 +120,9 @@ def _unconnected_blocks(code: str, library: set[str] | None) -> list[str]:
         start = code.rfind("/*", 0, hit.start())
         comment = code[start: code.find("*/", start)] if start >= 0 else ""
         paths = re.findall(r":\s*'([^']+)'", comment)
-        if not paths:
+        if "gateSignalBuffer" in code[line_start: hit.start()]:      # diodo, ou inversor em "Sub-cycle average"
+            name = "chave do circuito sem sinal de gate (normal em diodo e no inversor em 'Sub-cycle average')"
+        elif not paths:
             name = "(bloco nao identificado)"
         else:
             parts = paths[0].split("/")

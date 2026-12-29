@@ -128,6 +128,25 @@ r = compare(cap, long, TS)
 check("captura mais longa que a simulacao", abs(r["offset"] - (2 * P + 3) * TS) < 1e-9 and max(w["max"] for w in r["rows"]) < 1e-5
       and any("caem fora" in x for x in r["notes"]))
 
+# sinal amostrado: o PLECS grava o último instante arredondado (1,5999999999999999 no lugar de 1,6)
+ta = [k * 0.1 for k in range(17)]
+raw2 = bytearray(trace([("Media", ["Periodic Average"])], [("Saved trace", ta, [[float(k) for k in range(17)]])]))
+i = bytes(raw2).index(struct.pack(">d", ta[-1]))
+raw2[i:i + 8] = struct.pack(">d", math.nextafter(ta[-1], 9))
+check("ultimo instante arredondado", ta[-1] in read_trace(bytes(raw2)).t and len(read_trace(bytes(raw2)).t) == 17)
+
+# Scope com uma curva só (velocidade de um motor) e vários sinais na placa: antes do degrau tudo é quase zero, e a
+# corrente se pareceria com a velocidade parada. Vale o trecho em que a velocidade bate com a velocidade
+spin = [0.0 if k < 600 else 125 * (1 - math.exp(-(k - 600) / 60)) for k in range(1500)]
+iq = [0.0 if k < 600 else 8 * math.exp(-(k - 600) / 40) for k in range(1500)]
+one = Ref(["Speed"], [k * TS for k in range(1500)], [spin], sigs=["Speed Sensor:Speed"])
+sigs = [[2.27 + 0.05 * math.sin(k / 9) for k in range(1500)], iq, [a * math.cos(k / 7) for k, a in enumerate(iq)],
+        [0.5 + 0.2 * math.sin(k / 11) for k in range(1500)], [0.5 + 0.2 * math.cos(k / 11) for k in range(1500)],
+        [120.0 * (k >= 600) for k in range(1500)], spin]
+r = compare(dict(seq=1, n=250, ch=7, dt=2 * TS, pre=50, data=[[f32(s[500 + 2 * i]) for i in range(250)] for s in sigs],
+                 names=["CTRL.id", "CTRL.iq", "PLANTA.ia", "CTRL.duty[0]", "CTRL.duty[1]", "REF.y0", "PLANTA.w"]), one, TS)
+check("uma curva para varios sinais", r["shift"] == 500 and [w["curve"] for w in r["rows"]] == [None] * 6 + [0] and r["rows"][6]["max"] < 1e-4)
+
 r = compare(board(100), ref, TS, shift=101)
 check("instante escolhido a mao", r["shift"] == 101 and r["rows"][1]["max"] > 1e-3 and not r["auto"])
 r = compare(board(100), ref, TS, {0: None, 1: 0})
