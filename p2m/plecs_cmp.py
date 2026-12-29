@@ -396,6 +396,9 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
     d = round(dt / step)                                 # distância entre amostras, em passos
     if abs(d * step - dt) > 1e-3 * step or abs(round(ts / step) * step - ts) > 1e-3 * step:
         raise ConfigError("O passo da captura não combina com o período da tarefa.")
+    # a placa manda os tempos com 6 algarismos: em 1 s de simulação isso já desloca a conta em microssegundos
+    step = ts / max(1, round(ts / dt))
+    dt = d * step
     k0, grid = _grid(ref, step)
     size = len(grid[0])
     if size < 2:
@@ -436,13 +439,20 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
             return math.inf
         return math.sqrt(tot / used) / st[c][1] * (len(idx) / used)
 
-    def total(s, idx):
+    def edge(c, g, s, idx):
+        """Como rms, mas com peso maior nos erros grandes: num degrau, um período fora do lugar aparece ali."""
+        a, b, base = data[c], grid[g], s - k0
+        e = [a[i] - b[base + i * d] for i in idx if 0 <= base + i * d < size]
+        e = [x for x in e if x == x]
+        return (sum(x ** 4 for x in e) / len(e)) ** 0.25 / st[c][1] if len(e) > 1 else math.inf
+
+    def total(s, idx, err=rms):
         """Nota do instante s (0 = igual, 1 = nada parecido), com cada curva valendo para um sinal só.
 
         Sem isso, num Scope com uma curva, vários sinais se apoiariam nela e um trecho parado ganharia do certo.
         """
         got, busy, score = set(), set(), 0.0
-        for e, c, g in sorted((min(1.0, rms(c, g, s, idx)), c, g) for c in moving for g in opts[c]):
+        for e, c, g in sorted((min(1.0, err(c, g, s, idx)), c, g) for c in moving for g in opts[c]):
             if c not in got and (g not in busy or c in pairs):
                 got.add(c)
                 busy.add(g)
@@ -478,7 +488,10 @@ def compare(cap: dict, ref: Ref, ts: float, pairs: dict | None = None, shift: in
         near = min(12, math.ceil(n / COARSE) * d + 1)      # a busca pula amostras: confere em volta
         around = {x for _, s in top for x in range(max(lo, s - near), min(hi, s + near) + 1)}
         fine = heapq.nsmallest(4, ((total(s, few), s) for s in around))
-        s = min((total(s, every), s) for _, s in fine)[1]
+        q, s = min((total(s, every), s) for _, s in fine)
+        # um período para o lado pode quase empatar: atraso pequeno num sinal compensado por outro. Decidem os degraus
+        side = [x for x in range(max(lo, s - 2), min(hi, s + 2) + 1) if total(x, every) <= 1.5 * q + 1e-9]
+        s = min((total(x, every, edge), x) for x in side)[1]
 
     rows, base = [dict(ch=c, curve=None, fixed=c in pairs) for c in range(len(data))], s - k0
     offset = (s + pre * d) * step                 # instante da simulação no t = 0 da captura

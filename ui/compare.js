@@ -73,7 +73,7 @@ function cmpClear() { C.ref = C.res = null; C.pairs = {}; $("#cmpMsg").innerHTML
 async function cmpRun(shift = null) {
   if (!C.ref || !L.scope) { if (!C.ref) $("#cmpOut").innerHTML = ""; return; }
   const seq = L.scope.seq, token = ++C.token;
-  const r = await api("compare", { seq, pairs: C.pairs, shift });
+  const r = await api("compare", { seq, pairs: C.pairs, shift, ts: S.valid ? S.valid.ts : null });
   if (token !== C.token || !L.scope || L.scope.seq !== seq) return;      /* ja chegou outra captura */
   $("#cmpMsg").innerHTML = r.error ? msgBox("err", esc(r.error.message), r.error.details)
     : r.notes.length ? msgBox("info", r.notes.map(esc).join("<br>")) : "";
