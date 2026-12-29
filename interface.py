@@ -591,7 +591,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ConfigError("Busque primeiro a curva do PLECS.")
         if not cap or cap["seq"] != req["seq"] or not st["info"]:
             raise ConfigError("Esta captura já não vale mais. Faça outra.")
-        return compare(cap, App.ref, st["info"]["ts"], req.get("pairs"), req.get("shift"))
+        # o período do projeto é o exato; o da serial vem com 6 algarismos
+        ts, own = st["info"]["ts"], req.get("ts")
+        return compare(cap, App.ref, own if own and abs(own - ts) <= 1e-5 * ts else ts, req.get("pairs"), req.get("shift"))
 
     # -- relatorio
     def api_report(self, req):
@@ -602,7 +604,7 @@ class Handler(BaseHTTPRequestHandler):
         plan = make_plan(proj, pdir)
         if cap["model"] != plan.label:
             raise ConfigError(f"A captura é de {cap['model']}, mas o projeto aberto é {plan.label}. Abra o projeto que está na placa.")
-        cmp = compare(cap, App.ref, st["info"]["ts"], req.get("pairs"), req.get("shift")) if req.get("compare") and App.ref else None
+        cmp = compare(cap, App.ref, plan.ts, req.get("pairs"), req.get("shift")) if req.get("compare") and App.ref else None
         warn = ["Captura forçada: o gatilho não disparou, então o zero do tempo é um instante qualquer."] if req.get("forced") else []
         sources, seen = [], Seen(SEEN_FILE)
         for b in plan.blocks:

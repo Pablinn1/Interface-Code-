@@ -147,6 +147,19 @@ r = compare(dict(seq=1, n=250, ch=7, dt=2 * TS, pre=50, data=[[f32(s[500 + 2 * i
                  names=["CTRL.id", "CTRL.iq", "PLANTA.ia", "CTRL.duty[0]", "CTRL.duty[1]", "REF.y0", "PLANTA.w"]), one, TS)
 check("uma curva para varios sinais", r["shift"] == 500 and [w["curve"] for w in r["rows"]] == [None] * 6 + [0] and r["rows"][6]["max"] < 1e-4)
 
+# quase empate: a corrente senoidal vem um pouco adiantada na placa e puxa o encaixe um periodo para o lado; quem diz o
+# instante certo e a subida rapida. Periodo de 1/6000 s com 6 algarismos, como a placa manda pela serial
+T6, dec6 = 1 / 6000, 5
+puls = [0.0 if k < 6000 else 10 * (math.exp(-(k - 6000) / 60) - math.exp(-(k - 6000) / 5)) for k in range(9000)]
+seno = lambda k: 0.0 if k < 6000 else 5 * math.sin(2 * math.pi * (k - 6000) / 150)
+mot = Ref(["iq", "ia"], [k * T6 for k in range(9000)], [puls, [seno(k) for k in range(9000)]], sigs=["iq", "ia"])
+for fase in range(dec6):
+    i0 = 6000 + fase - 51 * dec6
+    cap = dict(seq=1, n=256, ch=2, dt=float(f"{dec6 * T6:.5e}"), pre=51,
+               data=[[f32(puls[i0 + i * dec6]) for i in range(256)], [f32(seno(i0 + i * dec6 + 0.85)) for i in range(256)]])
+    r = compare(cap, mot, float(f"{T6:.5e}"))
+    check(f"quase empate, fase {fase}: vale a subida rapida", r["shift"] == i0 and r["rows"][0]["max"] < 0.05)
+
 r = compare(board(100), ref, TS, shift=101)
 check("instante escolhido a mao", r["shift"] == 101 and r["rows"][1]["max"] > 1e-3 and not r["auto"])
 r = compare(board(100), ref, TS, {0: None, 1: 0})
